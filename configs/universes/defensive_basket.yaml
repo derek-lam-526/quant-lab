@@ -1,0 +1,26 @@
+name: defensive_basket
+description: "Defensive portfolio basket for risk-off regime research"
+symbols:
+  - SPY
+  - XLP
+  - XLV
+  - GLD
+  - BND
+  - SGOV
+benchmark: SPY
+start_date: "2010-01-01"
+source: yahoo
+asset_classes:
+  SPY: us_equity_broad
+  XLP: us_equity_sector
+  XLV: us_equity_sector
+  GLD: commodity_gold
+  BND: us_bond_aggregate
+  SGOV: us_treasury_short
+max_weight:
+  SPY: 0.40
+  XLP: 0.20
+  XLV: 0.20
+  GLD: 0.20
+  BND: 0.40
+  SGOV: 0.50

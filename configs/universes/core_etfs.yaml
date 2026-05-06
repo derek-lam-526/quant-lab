@@ -1,0 +1,23 @@
+name: core_etfs
+description: "Core ETF universe covering broad equity, bonds, gold, and cash proxy"
+symbols:
+  - SPY
+  - QQQ
+  - BND
+  - SGOV
+  - GLD
+benchmark: SPY
+start_date: "2010-01-01"
+source: yahoo
+asset_classes:
+  SPY: us_equity_broad
+  QQQ: us_equity_growth
+  BND: us_bond_aggregate
+  SGOV: us_treasury_short
+  GLD: commodity_gold
+max_weight:
+  SPY: 0.70
+  QQQ: 0.50
+  BND: 0.60
+  SGOV: 0.40
+  GLD: 0.25

@@ -1,0 +1,27 @@
+name: sector_etfs
+description: "US sector ETFs for sector rotation and factor analysis"
+symbols:
+  - XLP
+  - XLF
+  - XLK
+  - XLE
+  - XLV
+  - XLU
+  - XLI
+  - XLY
+  - XLB
+  - XLRE
+benchmark: SPY
+start_date: "2010-01-01"
+source: yahoo
+asset_classes:
+  XLP: us_equity_sector
+  XLF: us_equity_sector
+  XLK: us_equity_sector
+  XLE: us_equity_sector
+  XLV: us_equity_sector
+  XLU: us_equity_sector
+  XLI: us_equity_sector
+  XLY: us_equity_sector
+  XLB: us_equity_sector
+  XLRE: us_equity_sector
