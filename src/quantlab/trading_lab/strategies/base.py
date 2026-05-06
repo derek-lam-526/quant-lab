@@ -1,5 +1,6 @@
 from __future__ import annotations
 from abc import ABC, abstractmethod
+from typing import Any
 import polars as pl
 
 class TradingStrategy(ABC):
@@ -25,3 +26,19 @@ class TradingStrategy(ABC):
     @abstractmethod
     def name(self) -> str:
         ...
+
+    @property
+    def description(self) -> str:
+        """Human-readable strategy description for reports."""
+        doc = self.__class__.__doc__ or ""
+        return " ".join(line.strip() for line in doc.strip().splitlines() if line.strip())
+
+    @property
+    def rules(self) -> list[str]:
+        """Ordered strategy rules for reports."""
+        return []
+
+    @property
+    def parameters(self) -> dict[str, Any]:
+        """Strategy parameters for reproducibility and report display."""
+        return {}

@@ -35,7 +35,11 @@ def backtest_cmd(
         help="Rebalance frequency: daily|weekly|monthly|quarterly|annual"),
     slippage: float = typer.Option(5.0, "--slippage", help="Slippage in basis points"),
     lookback: int = typer.Option(120, "--lookback", help="Allocation model lookback in bars"),
-    benchmark: str = typer.Option("SPY", "--benchmark", help="Benchmark symbol"),
+    benchmark: Optional[str] = typer.Option(
+        None,
+        "--benchmark",
+        help="Benchmark symbol (defaults to universe benchmark, or SPY for custom symbols)",
+    ),
     name: Optional[str] = typer.Option(None, "--name", help="Run name (auto-generated if omitted)"),
     no_report: bool = typer.Option(False, "--no-report", help="Skip HTML report generation"),
     layer: str = typer.Option("bronze", "--layer", help="Data lake layer to read from"),
@@ -67,16 +71,16 @@ def backtest_cmd(
     if universe:
         u = load_universe(universe)
         sym_list = u.symbols
-        benchmark_sym = u.benchmark
+        benchmark_sym = (benchmark or u.benchmark).upper()
     elif symbols:
         sym_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
-        benchmark_sym = benchmark
+        benchmark_sym = (benchmark or "SPY").upper()
     else:
         console.print("[red]Error:[/red] Provide --symbols or --universe")
         raise typer.Exit(1)
 
-    if benchmark not in sym_list:
-        sym_list_with_bench = list(set(sym_list + [benchmark]))
+    if benchmark_sym not in sym_list:
+        sym_list_with_bench = list(dict.fromkeys(sym_list + [benchmark_sym]))
     else:
         sym_list_with_bench = sym_list
 
@@ -104,7 +108,7 @@ def backtest_cmd(
             "bear_volatile": InverseVolatilityModel(lookback=lookback),
             "normal": EqualWeightModel(),
         }
-        detector = RegimeDetector(benchmark=benchmark)
+        detector = RegimeDetector(benchmark=benchmark_sym)
         return RegimeAwareModel(models, detector, default_model="normal")
         
     def build_multifactor() -> MultiFactorModel:
@@ -152,7 +156,7 @@ def backtest_cmd(
         rebalance_frequency=rebalance,
         allocation_lookback=lookback,
         slippage_bps=slippage,
-        benchmark=benchmark,
+        benchmark=benchmark_sym,
     )
 
     backtester = PortfolioBacktester(price_matrix)
@@ -176,7 +180,7 @@ def backtest_cmd(
     table = Table(show_header=True, header_style="bold cyan", show_lines=False)
     table.add_column("Metric")
     table.add_column("Strategy", justify="right")
-    table.add_column(f"Benchmark ({benchmark})", justify="right")
+    table.add_column(f"Benchmark ({benchmark_sym})", justify="right")
 
     def _fmt_pct(v: float, positive_good: bool = True) -> str:
         col = "green" if (v > 0) == positive_good else "red"

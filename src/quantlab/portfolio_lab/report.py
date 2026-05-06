@@ -46,17 +46,18 @@ _TEMPLATE = """<!DOCTYPE html>
   .subtitle { color: var(--muted); margin-top: 6px; font-size: 14px; }
   .grid { display: grid; gap: 16px; }
   .metrics { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin: 22px 0 18px; }
-  .two { grid-template-columns: minmax(0, 1.25fr) minmax(380px, .75fr); }
+  .two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   section, .metric { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
   section { padding: 16px; margin-bottom: 16px; }
   .metric { padding: 14px; }
   .metric-label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
   .metric-value { font-size: 22px; font-weight: 700; margin-top: 6px; }
   .positive { color: var(--green); } .negative { color: var(--red); } .neutral { color: var(--ink); }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
+  th, td { padding: 8px 9px; border-bottom: 1px solid var(--border); text-align: left; white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
   th { color: var(--muted); background: var(--panel); font-weight: 650; position: sticky; top: 0; }
   .table-scroll { max-height: 420px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+  .table-scroll.short { max-height: 260px; }
   .empty { color: var(--muted); margin: 0; }
   footer { color: var(--muted); text-align: center; font-size: 12px; margin: 28px 0 8px; }
   @media (max-width: 920px) { main { padding: 16px; } .two { grid-template-columns: 1fr; } }
@@ -81,31 +82,67 @@ _TEMPLATE = """<!DOCTYPE html>
   </div>
 
   <section>
-    <h2>Performance Overview</h2>
-    {{ performance_chart }}
+    <h2>Executive Summary</h2>
+    <div class="table-scroll short">{{ executive_summary_table }}</div>
   </section>
 
   <div class="grid two">
     <section>
-      <h2>Allocation and Turnover</h2>
-      {{ allocation_chart }}
+      <h2>Benchmark Comparison</h2>
+      <div class="table-scroll short">{{ benchmark_table }}</div>
     </section>
     <section>
-      <h2>Contribution</h2>
-      <div class="table-scroll">{{ contribution_table }}</div>
+      <h2>Drawdown and Tail Risk</h2>
+      <div class="table-scroll short">{{ drawdown_table }}</div>
+    </section>
+  </div>
+
+  <section>
+    <h2>Performance Overview</h2>
+    {{ performance_chart }}
+  </section>
+
+  <section>
+    <h2>Allocation, Drift, and Turnover</h2>
+    {{ allocation_chart }}
+  </section>
+
+  <section>
+    <h2>Return and Risk Attribution</h2>
+    <div class="table-scroll">{{ contribution_table }}</div>
+  </section>
+
+  <section>
+    <h2>Allocation Drift</h2>
+    <div class="table-scroll">{{ allocation_drift_table }}</div>
+  </section>
+
+  <div class="grid two">
+    <section>
+      <h2>Diversification</h2>
+      <div class="table-scroll short">{{ diversification_table }}</div>
+    </section>
+    <section>
+      <h2>Rebalancing Analysis</h2>
+      <div class="table-scroll short">{{ rebalance_analysis_table }}</div>
     </section>
   </div>
 
   <div class="grid two">
     <section>
-      <h2>Rebalance Trades</h2>
-      <div class="table-scroll">{{ rebalance_table }}</div>
-    </section>
-    <section>
       <h2>Regime Breakdown</h2>
       <div class="table-scroll">{{ regime_table }}</div>
     </section>
+    <section>
+      <h2>Scenario Performance</h2>
+      <div class="table-scroll">{{ scenario_table }}</div>
+    </section>
   </div>
+
+  <section>
+    <h2>Rebalance Trades</h2>
+    <div class="table-scroll">{{ rebalance_table }}</div>
+  </section>
 
   <section>
     <h2>Model Diagnostics</h2>
@@ -124,13 +161,138 @@ def _metric_cards(result: BacktestResult) -> list[dict[str, str]]:
     return [
         {"label": "Total Return", "value": format_pct(m.get("total_return_pct"), 1, True), "cls": metric_class(m.get("total_return_pct"))},
         {"label": "CAGR", "value": format_pct(m.get("cagr_pct"), 2, True), "cls": metric_class(m.get("cagr_pct"))},
+        {"label": "Excess CAGR", "value": format_pct(m.get("excess_cagr_pct"), 2, True), "cls": metric_class(m.get("excess_cagr_pct"))},
+        {"label": "Benchmark CAGR", "value": format_pct(m.get("benchmark_cagr_pct"), 2, True), "cls": metric_class(m.get("benchmark_cagr_pct"))},
         {"label": "Sharpe", "value": format_num(m.get("sharpe"), 3), "cls": metric_class(m.get("sharpe"))},
         {"label": "Sortino", "value": format_num(m.get("sortino"), 3), "cls": metric_class(m.get("sortino"))},
         {"label": "Max Drawdown", "value": format_pct(m.get("max_drawdown_pct"), 1), "cls": metric_class(m.get("max_drawdown_pct"), False)},
+        {"label": "DD Duration", "value": f"{int(m.get('max_drawdown_duration_days', 0)):,}d", "cls": "neutral"},
         {"label": "Ann. Vol", "value": format_pct(m.get("annualised_vol_pct"), 1), "cls": "neutral"},
+        {"label": "Info Ratio", "value": format_num(m.get("information_ratio"), 3), "cls": metric_class(m.get("information_ratio"))},
         {"label": "Beta", "value": format_num(m.get("beta"), 2), "cls": "neutral"},
         {"label": "Alpha", "value": format_pct(m.get("alpha_pct"), 2, True), "cls": metric_class(m.get("alpha_pct"))},
+        {"label": "Up Capture", "value": format_pct(m.get("up_capture_pct"), 1), "cls": metric_class(m.get("up_capture_pct"))},
+        {"label": "Down Capture", "value": format_pct(m.get("down_capture_pct"), 1), "cls": metric_class(m.get("down_capture_pct"), False)},
     ]
+
+
+def _executive_summary_table(result: BacktestResult) -> str:
+    m = result.metrics
+    excess = float(m.get("excess_return_pct", 0) or 0)
+    outcome = "outperformed" if excess >= 0 else "underperformed"
+    overall = (
+        f"Portfolio {outcome} {result.config.benchmark} by "
+        f"{format_pct(abs(excess), 2)} total return."
+    )
+
+    driver = "No asset contribution data available."
+    risk = "No risk contribution data available."
+    if not result.contribution.is_empty():
+        contrib = result.contribution
+        top_return = contrib.sort("return_contribution", descending=True).row(0, named=True)
+        top_risk = contrib.sort("risk_contribution_proxy", descending=True).row(0, named=True)
+        driver = (
+            f"{top_return['symbol']} was the largest return contributor "
+            f"({format_pct(top_return['return_contribution'] * 100, 2, True)})."
+        )
+        risk = (
+            f"{top_risk['symbol']} carried the largest component risk share "
+            f"({format_pct(top_risk['risk_contribution_proxy'] * 100, 1)})."
+        )
+
+    key_issue = "No single portfolio construction red flag stands out."
+    action = "Keep monitoring benchmark capture, drift, and cost drag."
+    effective = float(m.get("effective_holdings", 0) or 0)
+    max_effective = max(1, len(result.config.symbols))
+    turnover = float(m.get("total_turnover_pct", 0) or 0)
+    cost_drag = float(m.get("rebalance_cost_pct", 0) or 0)
+    down_capture = float(m.get("down_capture_pct", 0) or 0)
+    if effective and effective < max_effective * 0.5:
+        key_issue = f"Effective holdings are low at {format_num(effective, 2)}."
+        action = "Reduce concentration or tighten max-weight constraints."
+    elif down_capture > 100:
+        key_issue = f"Down-capture is high at {format_pct(down_capture, 1)}."
+        action = "Add defensive exposure or reduce equity beta in weak regimes."
+    elif turnover > 300:
+        key_issue = f"Turnover is elevated at {format_pct(turnover, 1)}."
+        action = "Use a wider drift threshold or slower rebalance cadence."
+    elif cost_drag > 0.5:
+        key_issue = f"Rebalancing costs consumed {format_pct(cost_drag, 2)} of initial capital."
+        action = "Check whether the rebalance rule justifies its friction."
+
+    rows = [
+        {"item": "Overall Result", "detail": overall},
+        {"item": "Main Driver", "detail": driver},
+        {"item": "Main Risk", "detail": risk},
+        {"item": "Key Issue", "detail": key_issue},
+        {"item": "Action Suggestion", "detail": action},
+    ]
+    return table_html(rows, [("item", "Item"), ("detail", "Interpretation")])
+
+
+def _benchmark_table(result: BacktestResult) -> str:
+    m = result.metrics
+    bm = m.get("benchmark", {})
+    rows = [
+        ("Total Return", "total_return_pct", True, True),
+        ("CAGR", "cagr_pct", True, True),
+        ("Annualized Volatility", "annualised_vol_pct", False, False),
+        ("Sharpe Ratio", "sharpe", True, True),
+        ("Sortino Ratio", "sortino", True, True),
+        ("Max Drawdown", "max_drawdown_pct", False, True),
+        ("Calmar Ratio", "calmar", True, True),
+        ("VaR 95%", "var_95_pct", False, True),
+        ("CVaR 95%", "cvar_95_pct", False, True),
+    ]
+    out = []
+    pct_keys = {
+        "total_return_pct", "cagr_pct", "annualised_vol_pct", "max_drawdown_pct",
+        "var_95_pct", "cvar_95_pct",
+    }
+    for label, key, positive_good, active_positive_good in rows:
+        strat = m.get(key)
+        bench = bm.get(key)
+        active = None if strat is None or bench is None else float(strat) - float(bench)
+        fmt = format_pct if key in pct_keys else format_num
+        out.append({
+            "metric": label,
+            "strategy": (fmt(strat, 2), metric_class(strat, positive_good)),
+            "benchmark": fmt(bench, 2),
+            "active": (
+                format_pct(active, 2, True) if key in pct_keys else format_num(active, 3),
+                metric_class(active, active_positive_good),
+            ),
+        })
+
+    out.extend([
+        {"metric": "Alpha", "strategy": (format_pct(m.get("alpha_pct"), 2, True), metric_class(m.get("alpha_pct"))), "benchmark": "0.00%", "active": ""},
+        {"metric": "Beta", "strategy": format_num(m.get("beta"), 3), "benchmark": "1.000", "active": ""},
+        {"metric": "Tracking Error", "strategy": format_pct(m.get("tracking_error_pct"), 2), "benchmark": "0.00%", "active": ""},
+        {"metric": "Information Ratio", "strategy": (format_num(m.get("information_ratio"), 3), metric_class(m.get("information_ratio"))), "benchmark": "n/a", "active": ""},
+        {"metric": "Up Capture", "strategy": format_pct(m.get("up_capture_pct"), 1), "benchmark": "100.0%", "active": ""},
+        {"metric": "Down Capture", "strategy": format_pct(m.get("down_capture_pct"), 1), "benchmark": "100.0%", "active": ""},
+    ])
+    return table_html(out, [
+        ("metric", "Metric"),
+        ("strategy", "Portfolio"),
+        ("benchmark", result.config.benchmark),
+        ("active", "Active"),
+    ])
+
+
+def _drawdown_table(result: BacktestResult) -> str:
+    m = result.metrics
+    rows = [
+        {"metric": "Max Drawdown", "value": format_pct(m.get("max_drawdown_pct"), 2)},
+        {"metric": "Average Drawdown", "value": format_pct(m.get("average_drawdown_pct"), 2)},
+        {"metric": "Max Drawdown Duration", "value": f"{int(m.get('max_drawdown_duration_days', 0)):,} days"},
+        {"metric": "Downside Volatility", "value": format_pct(m.get("downside_volatility_pct"), 2)},
+        {"metric": "VaR 95%", "value": format_pct(m.get("var_95_pct"), 2)},
+        {"metric": "CVaR 95%", "value": format_pct(m.get("cvar_95_pct"), 2)},
+        {"metric": "Best Day", "value": format_pct(m.get("best_day_pct"), 2, True)},
+        {"metric": "Worst Day", "value": format_pct(m.get("worst_day_pct"), 2, True)},
+    ]
+    return table_html(rows, [("metric", "Metric"), ("value", "Value")])
 
 
 def _performance_chart(result: BacktestResult) -> str:
@@ -171,6 +333,7 @@ def _performance_chart(result: BacktestResult) -> str:
 def _allocation_chart(result: BacktestResult) -> str:
     fig = make_subplots(rows=3, cols=1, shared_xaxes=True, row_heights=[0.56, 0.22, 0.22], vertical_spacing=0.04)
     wt = result.weight_history
+    first_ts = result.equity_curve["timestamp"].min()
     if not wt.is_empty():
         symbols = sorted(wt["symbol"].unique().to_list())
         palette = ["#155eef", "#067647", "#b54708", "#7a5af8", "#b42318", "#0086c9", "#039855", "#dc6803", "#6941c6", "#475467"]
@@ -184,21 +347,30 @@ def _allocation_chart(result: BacktestResult) -> str:
                 line=dict(color=palette[idx % len(palette)], width=.5),
             ), row=1, col=1)
     if not result.turnover_history.is_empty():
+        turnover_plot = result.turnover_history.filter(
+            (pl.col("turnover") > 1e-12) & (pl.col("timestamp") != first_ts)
+        )
         fig.add_trace(go.Bar(
-            x=result.turnover_history["timestamp"].to_list(),
-            y=(result.turnover_history["turnover"] * 100).to_list(),
-            name="Turnover",
+            x=turnover_plot["timestamp"].to_list(),
+            y=(turnover_plot["turnover"] * 100).to_list(),
+            name="Rebalance Turnover",
             marker_color="#b54708",
+            hovertemplate="%{x|%Y-%m-%d}<br>Turnover: %{y:.2f}%<extra></extra>",
         ), row=2, col=1)
     if not result.cost_history.is_empty():
-        fig.add_trace(go.Scatter(
-            x=result.cost_history["timestamp"].to_list(),
-            y=result.cost_history["cost"].to_list(),
-            name="Cost",
-            line=dict(color="#b42318", width=1.4),
+        cost_plot = result.cost_history.filter(
+            (pl.col("cost") > 1e-12) & (pl.col("timestamp") != first_ts)
+        )
+        fig.add_trace(go.Bar(
+            x=cost_plot["timestamp"].to_list(),
+            y=cost_plot["cost"].to_list(),
+            name="Rebalance Cost",
+            marker_color="#b42318",
+            hovertemplate="%{x|%Y-%m-%d}<br>Cost: $%{y:,.2f}<extra></extra>",
         ), row=3, col=1)
     fig.update_yaxes(ticksuffix="%", row=1, col=1)
     fig.update_yaxes(ticksuffix="%", row=2, col=1)
+    fig.update_yaxes(tickprefix="$", row=3, col=1)
     style_figure(fig, height=620)
     return pio.to_html(fig, include_plotlyjs=False, full_html=False, div_id="portfolio-allocation")
 
@@ -210,18 +382,147 @@ def _contribution_table(result: BacktestResult) -> str:
             ret = row["return_contribution"] * 100
             rows.append({
                 "symbol": row["symbol"],
+                "avg_weight": format_pct(row.get("average_weight", 0) * 100, 1),
+                "asset_return": (format_pct(row.get("asset_return", 0) * 100, 2, True), metric_class(row.get("asset_return", 0))),
                 "return": (format_pct(ret, 2, True), metric_class(ret)),
                 "risk": format_pct(row["risk_contribution_proxy"] * 100, 1),
+                "time_held": format_pct(row.get("time_held_pct", 0) * 100, 0),
                 "turnover": f"${row['turnover']:,.0f}",
                 "cost": f"${row['cost']:,.2f}",
             })
     return table_html(rows, [
         ("symbol", "Symbol"),
+        ("avg_weight", "Avg Weight"),
+        ("asset_return", "Asset Return"),
         ("return", "Return Contribution"),
         ("risk", "Risk Contribution"),
+        ("time_held", "Time Held"),
         ("turnover", "Turnover"),
         ("cost", "Cost"),
     ], empty="No contribution data")
+
+
+def _allocation_drift_table(result: BacktestResult) -> str:
+    wt = result.weight_history
+    if wt.is_empty():
+        return table_html([], [("symbol", "Symbol")], empty="No allocation data")
+
+    rebalance_dates = set(result.rebalance_dates)
+    records = wt.sort(["timestamp", "symbol"]).to_dicts()
+    target: dict[str, float] = {}
+    drift_values: dict[str, list[float]] = {s: [] for s in result.config.symbols}
+    latest_target: dict[str, float] = {}
+    latest_weight: dict[str, float] = {}
+
+    for row in records:
+        ts = row["timestamp"]
+        day = ts.date() if hasattr(ts, "date") else ts
+        symbol = row["symbol"]
+        weight = float(row["weight"])
+        latest_weight[symbol] = weight
+        if day in rebalance_dates:
+            target[symbol] = weight
+            latest_target[symbol] = weight
+        drift_values.setdefault(symbol, []).append(abs(weight - target.get(symbol, weight)))
+
+    rows = []
+    grouped = (
+        wt.group_by("symbol")
+        .agg([
+            pl.col("weight").mean().alias("avg_weight"),
+            pl.col("weight").max().alias("max_weight"),
+            pl.col("weight").min().alias("min_weight"),
+            (pl.col("weight") > 0.0001).mean().alias("time_held"),
+        ])
+        .sort("symbol")
+    )
+    for row in grouped.to_dicts():
+        symbol = row["symbol"]
+        drifts = drift_values.get(symbol, [])
+        rows.append({
+            "symbol": symbol,
+            "target": format_pct(latest_target.get(symbol, 0) * 100, 1),
+            "actual": format_pct(latest_weight.get(symbol, 0) * 100, 1),
+            "avg": format_pct(row["avg_weight"] * 100, 1),
+            "max": format_pct(row["max_weight"] * 100, 1),
+            "min": format_pct(row["min_weight"] * 100, 1),
+            "avg_drift": format_pct((float(np.mean(drifts)) if drifts else 0.0) * 100, 2),
+            "max_drift": format_pct((float(np.max(drifts)) if drifts else 0.0) * 100, 2),
+            "time_held": format_pct(row["time_held"] * 100, 0),
+        })
+    return table_html(rows, [
+        ("symbol", "Symbol"),
+        ("target", "Last Target"),
+        ("actual", "Current"),
+        ("avg", "Avg"),
+        ("max", "Max"),
+        ("min", "Min"),
+        ("avg_drift", "Avg Drift"),
+        ("max_drift", "Max Drift"),
+        ("time_held", "Time Held"),
+    ])
+
+
+def _diversification_table(result: BacktestResult) -> str:
+    m = result.metrics
+    rows = [
+        {"metric": "Effective Number of Holdings", "value": format_num(m.get("effective_holdings"), 2)},
+        {"metric": "Diversification Ratio", "value": format_num(m.get("diversification_ratio"), 3)},
+        {"metric": "HHI Concentration", "value": format_num(m.get("hhi"), 4)},
+        {"metric": "Top Holding Concentration", "value": format_pct(m.get("top_1_concentration_pct"), 1)},
+        {"metric": "Top 3 Concentration", "value": format_pct(m.get("top_3_concentration_pct"), 1)},
+    ]
+    return table_html(rows, [("metric", "Metric"), ("value", "Value")])
+
+
+def _rebalance_analysis_table(result: BacktestResult) -> str:
+    m = result.metrics
+    rows = [
+        {"metric": "Rebalance Frequency", "value": result.config.rebalance_frequency},
+        {"metric": "Scheduled Rebalance Count", "value": f"{len(result.rebalance_dates):,}"},
+        {"metric": "Executed Rebalance Count", "value": f"{int(m.get('executed_rebalance_count', 0)):,}"},
+        {"metric": "Average Rebalance Size", "value": format_pct(m.get("average_rebalance_size_pct"), 2)},
+        {"metric": "Total Turnover", "value": format_pct(m.get("total_turnover_pct"), 2)},
+        {"metric": "Rebalance Cost", "value": f"${float(m.get('total_rebalance_cost', 0) or 0):,.2f}"},
+        {"metric": "Cost Drag", "value": format_pct(m.get("rebalance_cost_pct"), 3)},
+        {"metric": "Uninvested Cash Drag", "value": format_pct(m.get("cash_drag_pct"), 2)},
+    ]
+    return table_html(rows, [("metric", "Metric"), ("value", "Value")])
+
+
+def _scenario_table(result: BacktestResult) -> str:
+    ret = result.returns
+    if ret.is_empty():
+        return table_html([], [("scenario", "Scenario")], empty="No return history")
+
+    r = ret["daily_return"].to_numpy()
+    b = ret["benchmark_return"].to_numpy()
+    scenarios = [
+        ("Benchmark Up Days", b > 0),
+        ("Benchmark Down Days", b < 0),
+        ("Benchmark Worst 5% Days", b <= np.percentile(b, 5)),
+        ("Portfolio Worst 5% Days", r <= np.percentile(r, 5)),
+    ]
+    rows = []
+    for label, mask in scenarios:
+        if not np.any(mask):
+            continue
+        port_mean = float(np.mean(r[mask]) * 100)
+        bench_mean = float(np.mean(b[mask]) * 100)
+        rows.append({
+            "scenario": label,
+            "portfolio": (format_pct(port_mean, 2, True), metric_class(port_mean)),
+            "benchmark": (format_pct(bench_mean, 2, True), metric_class(bench_mean)),
+            "difference": (format_pct(port_mean - bench_mean, 2, True), metric_class(port_mean - bench_mean)),
+            "observations": f"{int(np.sum(mask)):,}",
+        })
+    return table_html(rows, [
+        ("scenario", "Scenario"),
+        ("portfolio", "Avg Portfolio Day"),
+        ("benchmark", "Avg Benchmark Day"),
+        ("difference", "Difference"),
+        ("observations", "Observations"),
+    ])
 
 
 def _rebalance_table(result: BacktestResult) -> str:
@@ -296,6 +597,7 @@ def _regime_table(result: BacktestResult) -> str:
 
 
 def _diagnostics_table(result: BacktestResult) -> str:
+    m = result.metrics
     rows = [
         {"field": "Model", "value": result.model_name},
         {"field": "Symbols", "value": ", ".join(result.config.symbols)},
@@ -304,8 +606,10 @@ def _diagnostics_table(result: BacktestResult) -> str:
         {"field": "Slippage", "value": f"{result.config.slippage_bps:.2f} bps"},
         {"field": "Commission", "value": f"{result.config.commission_pct:.4%}"},
         {"field": "Min Rebalance Drift", "value": f"{result.config.min_rebalance_drift:.2%}"},
-        {"field": "Rebalance Count", "value": f"{len(result.rebalance_dates):,}"},
+        {"field": "Scheduled Rebalance Count", "value": f"{len(result.rebalance_dates):,}"},
+        {"field": "Executed Rebalance Count", "value": f"{int(m.get('executed_rebalance_count', 0)):,}"},
         {"field": "Benchmark", "value": result.config.benchmark},
+        {"field": "Income/Yield Data", "value": "Not available from adjusted-price inputs"},
     ]
     return table_html(rows, [("field", "Field"), ("value", "Value")])
 
@@ -326,11 +630,18 @@ def generate_portfolio_report(result: BacktestResult, output_path: Path) -> Path
         rebalance=result.config.rebalance_frequency,
         benchmark=result.config.benchmark,
         metric_cards=_metric_cards(result),
+        executive_summary_table=_executive_summary_table(result),
+        benchmark_table=_benchmark_table(result),
+        drawdown_table=_drawdown_table(result),
         performance_chart=_performance_chart(result),
         allocation_chart=_allocation_chart(result),
         contribution_table=_contribution_table(result),
+        allocation_drift_table=_allocation_drift_table(result),
+        diversification_table=_diversification_table(result),
+        rebalance_analysis_table=_rebalance_analysis_table(result),
         rebalance_table=_rebalance_table(result),
         regime_table=_regime_table(result),
+        scenario_table=_scenario_table(result),
         diagnostics_table=_diagnostics_table(result),
         generated_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     )

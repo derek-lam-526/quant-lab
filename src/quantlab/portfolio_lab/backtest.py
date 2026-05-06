@@ -131,17 +131,26 @@ class PortfolioBacktester:
         if config.end_date:
             prices = prices.filter(pl.col("timestamp") <= pl.lit(config.end_date).str.to_datetime())
 
-        # Only keep symbols in config (and timestamp)
+        # Keep investable assets and the benchmark as separate concepts. The
+        # benchmark may be outside the tradable universe, so do not drop it here.
         cols_available = [c for c in config.symbols if c in prices.columns]
         missing = [c for c in config.symbols if c not in prices.columns]
         if missing:
             logger.warning(f"[Backtest] Symbols not in price matrix: {missing}")
-        prices = prices.select(["timestamp"] + cols_available)
+        benchmark_candidates = [config.benchmark, config.benchmark.upper()]
+        bench_col = next((c for c in benchmark_candidates if c in prices.columns), None)
+        if bench_col is None:
+            raise ValueError(
+                f"Benchmark '{config.benchmark}' not found in price matrix. "
+                "Load benchmark data or choose a benchmark present in the data."
+            )
+        selected_cols = list(dict.fromkeys(cols_available + [bench_col]))
+        prices = prices.select(["timestamp"] + selected_cols)
 
         # Forward-fill missing prices (handles assets with later start dates like SGOV)
         # then drop any rows that are *still* null (i.e. before any asset has data at all)
         prices = prices.with_columns([
-            pl.col(c).forward_fill() for c in cols_available
+            pl.col(c).forward_fill() for c in selected_cols
         ]).drop_nulls()
 
         n_bars = len(prices)
@@ -159,8 +168,7 @@ class PortfolioBacktester:
         rebal_mask[0] = True  # Always rebalance on first day
 
         # ── Benchmark ────────────────────────────────────────────────────────
-        bench_col = config.benchmark if config.benchmark in cols_available else cols_available[0]
-        bench_prices = price_arr[:, cols_available.index(bench_col)]
+        bench_prices = prices[bench_col].to_numpy().astype(float)
         bench_equity = bench_prices / bench_prices[0] * config.initial_capital
 
         # ── Main simulation loop ─────────────────────────────────────────────
@@ -200,16 +208,23 @@ class PortfolioBacktester:
             if rebal_mask[t]:
                 # Feed allocation model a window of prices ending at t
                 window_start = max(0, t - config.allocation_lookback)
-                window_prices = prices[window_start : t + 1]
+                window_prices = prices.select(["timestamp"] + cols_available)[window_start : t + 1]
+                regime_window_prices = prices.select(["timestamp"] + selected_cols)[window_start : t + 1]
                 active_regime = None
+                active_model = model
                 if hasattr(model, "regime_detector"):
                     try:
-                        active_regime = model.regime_detector.get_regime(window_prices)
+                        active_regime = model.regime_detector.get_regime(regime_window_prices)
+                        if hasattr(model, "regime_models") and hasattr(model, "default_model"):
+                            active_model = model.regime_models.get(
+                                active_regime,
+                                model.regime_models[model.default_model],
+                            )
                     except Exception:
                         active_regime = None
 
                 try:
-                    new_weights_dict = model.fit(window_prices)
+                    new_weights_dict = active_model.fit(window_prices)
                 except Exception as e:
                     logger.error(f"[Backtest] Model error at {timestamps[t]}: {e}")
                     new_weights_dict = {c: 1.0 / n_assets for c in cols_available}
@@ -316,6 +331,12 @@ class PortfolioBacktester:
             benchmark_returns=pl.Series(bench_ret_arr),
         )
         metrics["benchmark"] = bench_metrics
+        metrics["benchmark_total_return_pct"] = bench_metrics["total_return_pct"]
+        metrics["benchmark_cagr_pct"] = bench_metrics["cagr_pct"]
+        metrics["excess_return_pct"] = round(
+            metrics["total_return_pct"] - bench_metrics["total_return_pct"], 2
+        )
+        metrics["excess_cagr_pct"] = round(metrics["cagr_pct"] - bench_metrics["cagr_pct"], 2)
 
         rebal_dates = [dates[t] for t in range(n_bars) if rebal_mask[t]]
 
@@ -344,6 +365,14 @@ class PortfolioBacktester:
             price_returns=np.diff(price_arr, axis=0) / price_arr[:-1],
             trades=trades_df,
         )
+        metrics.update(_compute_portfolio_management_metrics(
+            weights=weight_history_arr,
+            price_returns=np.diff(price_arr, axis=0) / price_arr[:-1],
+            portfolio_returns=ret_arr,
+            turnover=turnover_arr,
+            costs=cost_arr,
+            initial_capital=config.initial_capital,
+        ))
 
         logger.info(
             f"[Backtest] Done: CAGR={metrics['cagr_pct']:.1f}% "
@@ -416,6 +445,11 @@ def _compute_contribution(
     if len(price_returns) == 0:
         return pl.DataFrame(schema={
             "symbol": pl.Utf8,
+            "average_weight": pl.Float64,
+            "maximum_weight": pl.Float64,
+            "minimum_weight": pl.Float64,
+            "time_held_pct": pl.Float64,
+            "asset_return": pl.Float64,
             "return_contribution": pl.Float64,
             "risk_contribution_proxy": pl.Float64,
             "turnover": pl.Float64,
@@ -430,9 +464,76 @@ def _compute_contribution(
         cov = float(np.cov(asset_contrib[:, idx], np.sum(asset_contrib, axis=1))[0, 1]) if len(asset_contrib) > 1 else 0.0
         rows.append({
             "symbol": sym,
+            "average_weight": float(np.mean(weights[:, idx])),
+            "maximum_weight": float(np.max(weights[:, idx])),
+            "minimum_weight": float(np.min(weights[:, idx])),
+            "time_held_pct": float(np.mean(weights[:, idx] > 0.0001)),
+            "asset_return": float(np.prod(1 + price_returns[:, idx]) - 1),
             "return_contribution": float(np.sum(asset_contrib[:, idx])),
             "risk_contribution_proxy": cov / total_var if total_var > 0 else 0.0,
             "turnover": turnover,
             "cost": cost,
         })
     return pl.DataFrame(rows)
+
+
+def _compute_portfolio_management_metrics(
+    weights: np.ndarray,
+    price_returns: np.ndarray,
+    portfolio_returns: np.ndarray,
+    turnover: np.ndarray,
+    costs: np.ndarray,
+    initial_capital: float,
+) -> dict[str, float | int]:
+    """Compute allocation, diversification, and rebalancing diagnostics."""
+    out: dict[str, float | int] = {
+        "effective_holdings": 0.0,
+        "hhi": 0.0,
+        "top_1_concentration_pct": 0.0,
+        "top_3_concentration_pct": 0.0,
+        "diversification_ratio": 0.0,
+        "total_turnover_pct": 0.0,
+        "average_rebalance_size_pct": 0.0,
+        "executed_rebalance_count": 0,
+        "total_rebalance_cost": 0.0,
+        "rebalance_cost_pct": 0.0,
+        "cash_drag_pct": 0.0,
+    }
+    if len(weights) == 0:
+        return out
+
+    rebalance_turnover = turnover.copy()
+    rebalance_costs = costs.copy()
+    if len(rebalance_turnover) > 0:
+        rebalance_turnover[0] = 0.0
+        rebalance_costs[0] = 0.0
+    out["total_turnover_pct"] = round(float(np.sum(rebalance_turnover)) * 100, 2)
+    out["executed_rebalance_count"] = int(np.sum(rebalance_turnover > 0))
+    out["total_rebalance_cost"] = round(float(np.sum(rebalance_costs)), 2)
+
+    avg_weights = np.mean(weights, axis=0)
+    avg_weights = np.clip(avg_weights, 0, None)
+    total_avg_weight = float(np.sum(avg_weights))
+    if total_avg_weight > 0:
+        avg_weights = avg_weights / total_avg_weight
+    hhi = float(np.sum(avg_weights ** 2))
+    sorted_weights = np.sort(avg_weights)[::-1]
+    out["hhi"] = round(hhi, 4)
+    out["effective_holdings"] = round(1 / hhi, 2) if hhi > 0 else 0.0
+    out["top_1_concentration_pct"] = round(float(sorted_weights[:1].sum()) * 100, 2)
+    out["top_3_concentration_pct"] = round(float(sorted_weights[:3].sum()) * 100, 2)
+
+    nonzero_turnover = rebalance_turnover[rebalance_turnover > 0]
+    if len(nonzero_turnover) > 0:
+        out["average_rebalance_size_pct"] = round(float(np.mean(nonzero_turnover)) * 100, 2)
+    if initial_capital > 0:
+        out["rebalance_cost_pct"] = round(float(np.sum(rebalance_costs)) / initial_capital * 100, 3)
+
+    if len(price_returns) > 1 and len(portfolio_returns) > 1:
+        asset_vols = np.std(price_returns, axis=0, ddof=1) * np.sqrt(252)
+        portfolio_vol = float(np.std(portfolio_returns, ddof=1) * np.sqrt(252))
+        weighted_asset_vol = float(np.sum(avg_weights * asset_vols))
+        if portfolio_vol > 0:
+            out["diversification_ratio"] = round(weighted_asset_vol / portfolio_vol, 3)
+
+    return out

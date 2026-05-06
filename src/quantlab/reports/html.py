@@ -8,9 +8,27 @@ from typing import Any
 
 import numpy as np
 import plotly.graph_objects as go
+from plotly.offline.offline import get_plotlyjs_version
 
 
-PLOTLY_CDN = "https://cdn.plot.ly/plotly-2.27.0.min.js"
+PLOTLY_CDN = f"https://cdn.plot.ly/plotly-{get_plotlyjs_version()}.min.js"
+
+
+def plot_values(values: Any) -> list[Any]:
+    """Return JSON-safe plain values so reports do not rely on typed-array decoding."""
+    arr = np.asarray(values, dtype=object)
+    out: list[Any] = []
+    for value in arr.tolist():
+        if value is None:
+            out.append(None)
+            continue
+        try:
+            f_value = float(value)
+        except (TypeError, ValueError):
+            out.append(value)
+            continue
+        out.append(f_value if math.isfinite(f_value) else None)
+    return out
 
 
 def format_pct(value: float | None, digits: int = 1, signed: bool = False) -> str:

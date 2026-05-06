@@ -19,6 +19,32 @@ class StatArbStrategy(TradingStrategy):
     def name(self) -> str:
         return "stat_arb_mr"
 
+    @property
+    def description(self) -> str:
+        return (
+            "Cross-sectional mean-reversion strategy that ranks assets by recent returns, "
+            "buys the weakest assets, and shorts the strongest assets with equal long/short "
+            "basket weights."
+        )
+
+    @property
+    def rules(self) -> list[str]:
+        pct = self.decile * 100
+        return [
+            f"Compute {self.lookback}-bar rate of change for every asset.",
+            f"Rank the universe cross-sectionally at each timestamp.",
+            f"Go long assets in the bottom {pct:g}% of recent returns.",
+            f"Go short assets in the top {pct:g}% of recent returns.",
+            "Equal-weight selected long and short baskets independently.",
+        ]
+
+    @property
+    def parameters(self) -> dict[str, object]:
+        return {
+            "lookback": self.lookback,
+            "decile": self.decile,
+        }
+
     def generate_signals(self, prices: pl.DataFrame) -> tuple[pl.DataFrame, dict[str, pl.DataFrame]]:
         from quantlab.indicators import rate_of_change
         

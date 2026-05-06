@@ -21,6 +21,38 @@ class BollingerReversionStrategy(TradingStrategy):
     def name(self) -> str:
         return "bollinger_reversion"
 
+    @property
+    def description(self) -> str:
+        return (
+            "Path-dependent mean-reversion strategy that buys weakness below the lower "
+            "Bollinger Band, shorts strength above the upper band when allowed, and exits "
+            "when price reverts to the middle band."
+        )
+
+    @property
+    def rules(self) -> list[str]:
+        rules = [
+            f"Compute {self.window}-period Bollinger Bands using {self.num_std:g} standard deviations.",
+            "Enter long from cash when price closes below the lower band.",
+            "Exit a long position when price crosses above the middle band.",
+        ]
+        if self.allow_shorts:
+            rules.extend([
+                "Enter short from cash when price closes above the upper band.",
+                "Exit a short position when price crosses below the middle band.",
+            ])
+        else:
+            rules.append("Do not short; ignore upper-band short entries.")
+        return rules
+
+    @property
+    def parameters(self) -> dict[str, object]:
+        return {
+            "window": self.window,
+            "num_std": self.num_std,
+            "allow_shorts": self.allow_shorts,
+        }
+
     def generate_signals(self, prices: pl.DataFrame) -> tuple[pl.DataFrame, dict[str, pl.DataFrame]]:
         from quantlab.indicators import bollinger_bands
         

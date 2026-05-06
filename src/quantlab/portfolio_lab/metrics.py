@@ -46,6 +46,15 @@ def annualised_vol(returns: pl.Series, periods_per_year: int = TRADING_DAYS) -> 
     return float(np.std(r, ddof=1) * math.sqrt(periods_per_year))
 
 
+def downside_volatility(returns: pl.Series, periods_per_year: int = TRADING_DAYS) -> float:
+    """Annualised volatility using only negative return observations."""
+    r = _to_numpy(returns)
+    downside = r[r < 0]
+    if len(downside) < 2:
+        return 0.0
+    return float(np.std(downside, ddof=1) * math.sqrt(periods_per_year))
+
+
 def sharpe_ratio(
     returns: pl.Series,
     risk_free_rate: float = 0.0,
@@ -91,6 +100,17 @@ def max_drawdown(equity: pl.Series) -> float:
     peak = np.maximum.accumulate(vals)
     dd = (vals - peak) / peak
     return float(np.min(dd))
+
+
+def average_drawdown(equity: pl.Series) -> float:
+    """Average drawdown while the portfolio is below its running peak."""
+    vals = _to_numpy(equity)
+    if len(vals) < 2:
+        return 0.0
+    peak = np.maximum.accumulate(vals)
+    dd = (vals - peak) / peak
+    underwater = dd[dd < 0]
+    return float(np.mean(underwater)) if len(underwater) > 0 else 0.0
 
 
 def max_drawdown_duration(equity: pl.Series) -> int:
@@ -197,6 +217,45 @@ def beta(returns: pl.Series, benchmark_returns: pl.Series) -> float:
     return float(cov / var)
 
 
+def correlation_to_benchmark(returns: pl.Series, benchmark_returns: pl.Series) -> float:
+    r = _to_numpy(returns)
+    b = _to_numpy(benchmark_returns)
+    if len(r) < 2 or len(b) < 2 or len(r) != len(b):
+        return 0.0
+    if np.std(r, ddof=1) == 0 or np.std(b, ddof=1) == 0:
+        return 0.0
+    return float(np.corrcoef(r, b)[0, 1])
+
+
+def tracking_error(
+    returns: pl.Series,
+    benchmark_returns: pl.Series,
+    periods_per_year: int = TRADING_DAYS,
+) -> float:
+    r = _to_numpy(returns)
+    b = _to_numpy(benchmark_returns)
+    if len(r) < 2 or len(b) < 2 or len(r) != len(b):
+        return 0.0
+    active = r - b
+    return float(np.std(active, ddof=1) * math.sqrt(periods_per_year))
+
+
+def information_ratio(
+    returns: pl.Series,
+    benchmark_returns: pl.Series,
+    periods_per_year: int = TRADING_DAYS,
+) -> float:
+    r = _to_numpy(returns)
+    b = _to_numpy(benchmark_returns)
+    if len(r) < 2 or len(b) < 2 or len(r) != len(b):
+        return 0.0
+    active = r - b
+    active_std = np.std(active, ddof=1)
+    if active_std == 0:
+        return 0.0
+    return float(np.mean(active) / active_std * math.sqrt(periods_per_year))
+
+
 def jensens_alpha(returns: pl.Series, benchmark_returns: pl.Series, risk_free_rate: float = 0.0) -> float:
     b = beta(returns, benchmark_returns)
     ann_r = ann_return_from_returns(returns)
@@ -244,10 +303,12 @@ def compute_summary(
         "total_return_pct": round(total_return(equity) * 100, 2),
         "cagr_pct": round(cagr(equity) * 100, 2),
         "annualised_vol_pct": round(annualised_vol(returns) * 100, 2),
+        "downside_volatility_pct": round(downside_volatility(returns) * 100, 2),
         "sharpe": round(sharpe_ratio(returns, rf), 3),
         "sortino": round(sortino_ratio(returns, rf), 3),
         "calmar": round(calmar_ratio(equity), 3),
         "max_drawdown_pct": round(max_drawdown(equity) * 100, 2),
+        "average_drawdown_pct": round(average_drawdown(equity) * 100, 2),
         "max_drawdown_duration_days": max_drawdown_duration(equity),
         "var_95_pct": round(value_at_risk(returns, 0.95) * 100, 2),
         "cvar_95_pct": round(conditional_var(returns, 0.95) * 100, 2),
@@ -263,6 +324,9 @@ def compute_summary(
     if benchmark_returns is not None:
         res["beta"] = round(beta(returns, benchmark_returns), 3)
         res["alpha_pct"] = round(jensens_alpha(returns, benchmark_returns, rf) * 100, 2)
+        res["correlation_to_benchmark"] = round(correlation_to_benchmark(returns, benchmark_returns), 3)
+        res["tracking_error_pct"] = round(tracking_error(returns, benchmark_returns) * 100, 2)
+        res["information_ratio"] = round(information_ratio(returns, benchmark_returns), 3)
         up, down = capture_ratios(returns, benchmark_returns)
         res["up_capture_pct"] = round(up * 100, 2)
         res["down_capture_pct"] = round(down * 100, 2)

@@ -19,6 +19,38 @@ class MacdRsiStrategy(TradingStrategy):
     def name(self) -> str:
         return "macd_rsi"
 
+    @property
+    def description(self) -> str:
+        return (
+            "Multi-asset momentum strategy that uses MACD trend confirmation and RSI as an "
+            "overbought/oversold filter. Signals are generated independently for each symbol."
+        )
+
+    @property
+    def rules(self) -> list[str]:
+        rules = [
+            "Compute MACD with fast=12, slow=26, signal=9 for each asset.",
+            "Compute 14-period RSI for each asset.",
+            "Enter or hold long when MACD is above its signal line and RSI is below 70.",
+        ]
+        if self.allow_shorts:
+            rules.append("Enter or hold short when MACD is below its signal line and RSI is above 30.")
+        else:
+            rules.append("Do not short; move to cash when the long condition is not met.")
+        return rules
+
+    @property
+    def parameters(self) -> dict[str, object]:
+        return {
+            "allow_shorts": self.allow_shorts,
+            "macd_fast": 12,
+            "macd_slow": 26,
+            "macd_signal": 9,
+            "rsi_window": 14,
+            "rsi_long_ceiling": 70,
+            "rsi_short_floor": 30,
+        }
+
     def generate_signals(self, prices: pl.DataFrame) -> tuple[pl.DataFrame, dict[str, pl.DataFrame]]:
         from quantlab.indicators import macd, rsi
         
