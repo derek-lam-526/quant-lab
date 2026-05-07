@@ -5,18 +5,19 @@ Allocation models that use factor scores for portfolio construction.
 from __future__ import annotations
 
 import logging
-from typing import Callable
+import math
+from pathlib import Path
 
 import numpy as np
 import polars as pl
 
-from quantlab.portfolio_lab.allocations import AllocationModel
-from quantlab.factor_lab.factors import (
-    compute_momentum_score,
-    compute_volatility_score,
-    compute_trend_score,
-    combine_factors,
+from quantlab.factor_lab.library import (
+    combine_factor_panels,
+    compute_factor_panels,
+    default_factor_specs,
 )
+from quantlab.factor_lab.run_manager import load_factor_weights
+from quantlab.portfolio_lab.allocations import AllocationModel
 
 logger = logging.getLogger(__name__)
 
@@ -29,19 +30,37 @@ class MultiFactorModel(AllocationModel):
 
     def __init__(
         self,
-        factors: dict[str, float],
+        factors: dict[str, float] | None = None,
+        factor_weights: dict[str, float] | str | Path | None = None,
         top_k: int = 5,
+        top_quantile: float = 0.3,
         lookback: int = 252,
+        weighting: str = "top_k",
+        max_weight: float | None = None,
+        benchmark: str | None = None,
     ) -> None:
         """
         factors: dict mapping factor name to its weight.
                  Supported: 'momentum', 'low_vol', 'trend'
+        factor_weights: explicit dict, JSON, weights file, or saved factor run directory.
         top_k: Number of top-scoring assets to hold.
+        top_quantile: Fraction of assets to hold when weighting='top_quantile'.
         lookback: Base lookback period.
+        weighting: top_k | top_quantile | softmax | score_weighted.
+        max_weight: Optional long-only maximum asset weight after scoring.
         """
-        self.factors = factors
+        if factor_weights is not None:
+            if isinstance(factor_weights, dict):
+                factors = {str(k): float(v) for k, v in factor_weights.items()}
+            else:
+                factors = load_factor_weights(factor_weights)
+        self.factors = factors or {"momentum": 0.5, "low_vol": 0.3, "trend": 0.2}
         self.top_k = top_k
+        self.top_quantile = top_quantile
         self.lookback = lookback
+        self.weighting = weighting
+        self.max_weight = max_weight
+        self.benchmark = benchmark
 
     @property
     def name(self) -> str:
@@ -54,26 +73,17 @@ class MultiFactorModel(AllocationModel):
             # Fall back to equal weight if not enough data
             return {c: 1.0 / len(cols) for c in cols}
 
-        dfs = []
-        weights = []
-
-        for factor_name, weight in self.factors.items():
-            if factor_name == "momentum":
-                dfs.append(compute_momentum_score(prices, lookback=self.lookback))
-            elif factor_name == "low_vol":
-                # Typical low vol lookback is shorter, e.g., 60 days
-                dfs.append(compute_volatility_score(prices, lookback=min(60, self.lookback), invert=True))
-            elif factor_name == "trend":
-                dfs.append(compute_trend_score(prices, fast=50, slow=self.lookback))
-            else:
-                logger.warning(f"[MultiFactor] Unknown factor: {factor_name}")
-                continue
-            weights.append(weight)
-
-        if not dfs:
+        active_names = [name for name, weight in self.factors.items() if float(weight) > 0]
+        if not active_names:
             return {c: 1.0 / len(cols) for c in cols}
 
-        composite_df = combine_factors(dfs, weights)
+        try:
+            specs = default_factor_specs(active_names, lookback=self.lookback)
+            panels = compute_factor_panels(prices, specs, benchmark=self.benchmark)
+            composite_df = combine_factor_panels(panels, self.factors)
+        except Exception as exc:
+            logger.warning("[MultiFactor] Factor computation failed; falling back to equal weight: %s", exc)
+            return {c: 1.0 / len(cols) for c in cols}
         
         # Get the latest scores
         latest_scores = composite_df.select(cols).row(-1)
@@ -86,11 +96,62 @@ class MultiFactorModel(AllocationModel):
         
         if not valid_scores:
             return {c: 1.0 / len(cols) for c in cols}
-            
-        # Sort descending
+
         sorted_assets = sorted(valid_scores.items(), key=lambda x: x[1], reverse=True)
-        top_assets = [a[0] for a in sorted_assets[:self.top_k]]
-        
-        # Equal weight the top K
-        target_weight = 1.0 / len(top_assets)
-        return {c: target_weight if c in top_assets else 0.0 for c in cols}
+        if self.weighting == "top_k":
+            selected = [a[0] for a in sorted_assets[: max(1, min(self.top_k, len(sorted_assets)))]]
+            weights = {c: (1.0 / len(selected) if c in selected else 0.0) for c in cols}
+        elif self.weighting == "top_quantile":
+            k = max(1, math.ceil(len(sorted_assets) * self.top_quantile))
+            selected = [a[0] for a in sorted_assets[:k]]
+            weights = {c: (1.0 / len(selected) if c in selected else 0.0) for c in cols}
+        elif self.weighting == "softmax":
+            score_arr = np.array([valid_scores.get(c, np.nan) for c in cols], dtype=float)
+            finite = np.isfinite(score_arr)
+            if finite.sum() == 0:
+                return {c: 1.0 / len(cols) for c in cols}
+            shifted = score_arr[finite] - np.max(score_arr[finite])
+            exp_scores = np.exp(shifted)
+            soft = exp_scores / exp_scores.sum()
+            weights = {c: 0.0 for c in cols}
+            for c, w in zip(np.array(cols)[finite], soft):
+                weights[str(c)] = float(w)
+        elif self.weighting == "score_weighted":
+            positive = {k: max(v, 0.0) for k, v in valid_scores.items()}
+            total = sum(positive.values())
+            if total <= 0:
+                selected = [a[0] for a in sorted_assets[: max(1, min(self.top_k, len(sorted_assets)))]]
+                weights = {c: (1.0 / len(selected) if c in selected else 0.0) for c in cols}
+            else:
+                weights = {c: positive.get(c, 0.0) / total for c in cols}
+        else:
+            raise ValueError("weighting must be top_k, top_quantile, softmax, or score_weighted")
+
+        if self.max_weight is not None:
+            weights = _cap_and_renormalize(weights, self.max_weight)
+        return weights
+
+
+def _cap_and_renormalize(weights: dict[str, float], max_weight: float) -> dict[str, float]:
+    keys = list(weights)
+    arr = np.array([max(float(weights[k]), 0.0) for k in keys], dtype=float)
+    if arr.sum() <= 0:
+        arr = np.ones(len(keys), dtype=float) / len(keys)
+    else:
+        arr = arr / arr.sum()
+    cap = float(max_weight)
+    if cap * len(arr) < 1.0 - 1e-12:
+        raise ValueError("max_weight is infeasible for the number of assets")
+    for _ in range(len(arr) * 2 + 2):
+        over = arr > cap
+        if not np.any(over):
+            break
+        excess = float(np.sum(arr[over] - cap))
+        arr[over] = cap
+        under = arr < cap - 1e-12
+        if not np.any(under):
+            break
+        room = cap - arr[under]
+        arr[under] += excess * room / room.sum()
+    arr = arr / arr.sum()
+    return {k: float(v) for k, v in zip(keys, arr)}

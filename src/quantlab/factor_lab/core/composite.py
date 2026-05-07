@@ -1,6 +1,8 @@
 from __future__ import annotations
-import polars as pl
+
 import numpy as np
+import polars as pl
+
 
 def combine_factors(factor_dfs: list[pl.DataFrame], weights: list[float]) -> pl.DataFrame:
     """

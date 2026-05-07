@@ -3,27 +3,44 @@
 from __future__ import annotations
 
 import logging
-from typing import Optional
 
-import typer
-import polars as pl
 import numpy as np
+import polars as pl
+import typer
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from quantlab.qdata.storage import DataStore
-from quantlab.qdata.universe import load_universe
-from quantlab.qdata.transforms import build_price_matrix
 from quantlab.factor_lab.factors import (
     compute_momentum_score,
-    compute_volatility_score,
     compute_trend_score,
+    compute_volatility_score,
 )
+from quantlab.qdata.storage import DataStore
+from quantlab.qdata.transforms import build_price_matrix
+from quantlab.qdata.universe import load_universe
 
 logger = logging.getLogger(__name__)
 app = typer.Typer(rich_markup_mode="rich", no_args_is_help=True)
 console = Console()
+
+
+def _load_factor_price_matrix(universe: str, layer: str) -> tuple[object, pl.DataFrame]:
+    u = load_universe(universe)
+    symbols = list(dict.fromkeys(u.symbols + ([u.benchmark] if u.benchmark not in u.symbols else [])))
+    console.print(f"[dim]Loading price data for {len(symbols)} assets in '{universe}'...[/dim]")
+    store = DataStore()
+    df = store.read_bars(layer=layer, dataset="bars", symbols=symbols)
+    if df.is_empty():
+        console.print(f"[red]No data found for universe {universe}.[/red]")
+        raise typer.Exit(1)
+    price_col = "adjusted_close" if df["adjusted_close"].null_count() < len(df) * 0.5 else "close"
+    price_matrix = build_price_matrix(df, price_col=price_col)
+    cols = [c for c in symbols if c in price_matrix.columns]
+    price_matrix = price_matrix.select(["timestamp"] + cols).with_columns([
+        pl.col(c).forward_fill() for c in cols
+    ]).drop_nulls()
+    return u, price_matrix
 
 
 @app.command("screen")
@@ -79,7 +96,6 @@ def screen_cmd(
         scores[col] = latest[i + 1]
 
     # Sort by score descending
-    import numpy as np
     valid_scores = {k: v for k, v in scores.items() if not np.isnan(v)}
     sorted_scores = sorted(valid_scores.items(), key=lambda x: x[1], reverse=True)
 
@@ -110,9 +126,9 @@ def composite_cmd(
     """
     Screen assets using a multi-factor composite score (50% Momentum, 30% Low Vol, 20% Trend).
     """
-    from quantlab.factor_lab.factors import combine_factors
     import polars as pl
-    import numpy as np
+
+    from quantlab.factor_lab.factors import combine_factors
 
     u = load_universe(universe)
     
@@ -120,7 +136,7 @@ def composite_cmd(
     store = DataStore()
     df = store.read_bars(layer=layer, dataset="bars", symbols=u.symbols)
     if df.is_empty():
-        console.print(f"[red]No data found.[/red]")
+        console.print("[red]No data found.[/red]")
         raise typer.Exit(1)
 
     price_matrix = build_price_matrix(df, price_col="adjusted_close")
@@ -160,3 +176,138 @@ def composite_cmd(
         table.add_row(str(i), sym, f"[{color}]{score:+.2f}[/{color}]")
 
     console.print(table)
+
+
+@app.command("research")
+def research_cmd(
+    universe: str = typer.Option(..., "--universe", "-u", help="Universe name from configs/universes/"),
+    factors: str = typer.Option("momentum,low_vol,trend", "--factors", help="Comma-separated factors"),
+    horizons: str = typer.Option("21,63,126", "--horizons", help="Comma-separated forward-return horizons in days"),
+    lookback: int = typer.Option(252, "--lookback", help="Default factor lookback in bars"),
+    layer: str = typer.Option("bronze", "--layer", help="Data lake layer to read from"),
+    no_report: bool = typer.Option(False, "--no-report", help="Skip HTML report generation"),
+) -> None:
+    """Run a professional factor research tear sheet."""
+
+    from quantlab.factor_lab.library import default_factor_specs
+    from quantlab.factor_lab.report import generate_factor_report
+    from quantlab.factor_lab.research import run_factor_research
+    from quantlab.factor_lab.run_manager import save_factor_research
+
+    u, price_matrix = _load_factor_price_matrix(universe, layer)
+    factor_names = [f.strip() for f in factors.split(",") if f.strip()]
+    horizon_list = [int(h.strip()) for h in horizons.split(",") if h.strip()]
+    specs = default_factor_specs(factor_names, lookback=lookback)
+
+    console.print("[dim]Computing factor panels and forward returns...[/dim]")
+    result = run_factor_research(
+        price_matrix,
+        specs,
+        universe=universe,
+        horizons=horizon_list,
+        benchmark=u.benchmark if u.benchmark in price_matrix.columns else None,
+    )
+    run_path = save_factor_research(result)
+    console.print(f"[dim]Factor run saved to:[/dim] [cyan]{run_path}[/cyan]")
+
+    summary_rows = []
+    for ev in result.evaluations:
+        summary_rows.append({"factor": ev.factor_name, "horizon": ev.horizon, **ev.metrics})
+    summary = pl.DataFrame(summary_rows)
+    if not summary.is_empty():
+        table = Table(show_header=True, header_style="bold cyan")
+        table.add_column("Factor")
+        table.add_column("Horizon", justify="right")
+        table.add_column("Rank IC", justify="right")
+        table.add_column("ICIR", justify="right")
+        table.add_column("Spread Sharpe", justify="right")
+        table.add_column("Turnover", justify="right")
+        for row in summary.sort("icir", descending=True).head(12).iter_rows(named=True):
+            table.add_row(
+                str(row["factor"]),
+                f"{int(row['horizon'])}d",
+                f"{row['mean_rank_ic']:+.4f}",
+                f"{row['icir']:+.3f}",
+                f"{row['spread_sharpe']:+.3f}",
+                f"{row['turnover'] * 100:.1f}%",
+            )
+        console.print(table)
+
+    if not no_report:
+        report_path = generate_factor_report(run_path)
+        console.print(f"[dim]Report:[/dim] [cyan]{report_path}[/cyan]")
+
+
+@app.command("optimize")
+def optimize_cmd(
+    universe: str = typer.Option(..., "--universe", "-u", help="Universe name from configs/universes/"),
+    factors: str = typer.Option("momentum,low_vol,trend", "--factors", help="Comma-separated factors"),
+    horizons: str = typer.Option("21,63,126", "--horizons", help="Comma-separated forward-return horizons in days"),
+    objective: str = typer.Option("robust", "--objective", help="Optimization objective: robust"),
+    walk_forward: str = typer.Option("756:252", "--walk-forward", help="Train:test windows in bars"),
+    lookback: int = typer.Option(252, "--lookback", help="Default factor lookback in bars"),
+    layer: str = typer.Option("bronze", "--layer", help="Data lake layer to read from"),
+    no_report: bool = typer.Option(False, "--no-report", help="Skip HTML report generation"),
+) -> None:
+    """Optimize factor weights with walk-forward robust scoring."""
+
+    from quantlab.factor_lab.library import default_factor_specs
+    from quantlab.factor_lab.optimizer import optimize_factor_weights
+    from quantlab.factor_lab.report import generate_factor_report
+    from quantlab.factor_lab.research import run_factor_research
+    from quantlab.factor_lab.run_manager import save_factor_optimization
+
+    u, price_matrix = _load_factor_price_matrix(universe, layer)
+    factor_names = [f.strip() for f in factors.split(",") if f.strip()]
+    horizon_list = [int(h.strip()) for h in horizons.split(",") if h.strip()]
+    train_window, test_window = [int(x) for x in walk_forward.split(":", 1)]
+    specs = default_factor_specs(factor_names, lookback=lookback)
+
+    console.print("[dim]Running factor research...[/dim]")
+    research = run_factor_research(
+        price_matrix,
+        specs,
+        universe=universe,
+        horizons=horizon_list,
+        benchmark=u.benchmark if u.benchmark in price_matrix.columns else None,
+    )
+    console.print("[dim]Optimizing robust factor weights...[/dim]")
+    optimization = optimize_factor_weights(
+        research.panels,
+        price_matrix,
+        horizons=horizon_list,
+        train_window=train_window,
+        test_window=test_window,
+        objective=objective,
+    )
+    run_path = save_factor_optimization(research, optimization)
+
+    console.print(Panel("[bold cyan]Optimized Factor Weights[/bold cyan]", border_style="cyan"))
+    table = Table(show_header=True, header_style="bold cyan")
+    table.add_column("Factor")
+    table.add_column("Weight", justify="right")
+    table.add_column("Robust Score", justify="right")
+    for factor, weight in sorted(optimization.weights.items(), key=lambda x: x[1], reverse=True):
+        table.add_row(factor, f"{weight * 100:.2f}%", f"{optimization.factor_scores.get(factor, 0):.3f}")
+    console.print(table)
+    console.print(f"[dim]Weights artifact:[/dim] [cyan]{run_path / 'factor_weights.json'}[/cyan]")
+
+    if not no_report:
+        report_path = generate_factor_report(run_path)
+        console.print(f"[dim]Report:[/dim] [cyan]{report_path}[/cyan]")
+
+
+@app.command("report")
+def report_cmd(
+    run: str = typer.Option(..., "--run", help="Factor run id, partial id, or run directory"),
+) -> None:
+    """Generate or reopen a saved factor tear sheet."""
+
+    from quantlab.factor_lab.report import generate_factor_report
+    from quantlab.factor_lab.run_manager import resolve_factor_run
+
+    run_path = resolve_factor_run(run)
+    report_path = run_path / "report.html"
+    if not report_path.exists():
+        report_path = generate_factor_report(run_path)
+    console.print(f"[dim]Report:[/dim] [cyan]{report_path}[/cyan]")

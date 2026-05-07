@@ -1,6 +1,8 @@
 from __future__ import annotations
-import polars as pl
+
 import numpy as np
+import polars as pl
+
 
 def compute_volatility_score(prices: pl.DataFrame, lookback: int = 60, invert: bool = True) -> pl.DataFrame:
     """

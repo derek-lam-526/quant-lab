@@ -1,6 +1,8 @@
 from __future__ import annotations
-import polars as pl
+
 import numpy as np
+import polars as pl
+
 
 def compute_trend_score(prices: pl.DataFrame, fast: int = 50, slow: int = 200) -> pl.DataFrame:
     """

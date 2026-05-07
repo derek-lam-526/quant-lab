@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-from pathlib import Path
 from typing import Optional
 
 import typer
@@ -28,6 +27,16 @@ def backtest_cmd(
         help="Allocation model: equal_weight | fixed_weight | inverse_vol | min_variance | risk_parity | momentum | momentum_trend | multifactor | regime_aware"),
     weights: Optional[str] = typer.Option(None, "--weights", "-w",
         help="Fixed weights as JSON, e.g. '{\"SPY\":0.6,\"BND\":0.3,\"SGOV\":0.1}' (required for fixed_weight)"),
+    factor_weights: Optional[str] = typer.Option(
+        None,
+        "--factor-weights",
+        help="Factor weights JSON, factor_weights.json path, or saved factor run id for multifactor model",
+    ),
+    factor_weighting: str = typer.Option(
+        "top_k",
+        "--factor-weighting",
+        help="Multifactor portfolio weighting: top_k|top_quantile|softmax|score_weighted",
+    ),
     start: str = typer.Option("2015-01-01", "--start", help="Backtest start date"),
     end: Optional[str] = typer.Option(None, "--end", help="Backtest end date"),
     capital: float = typer.Option(100_000.0, "--capital", help="Initial capital"),
@@ -114,7 +123,14 @@ def backtest_cmd(
     def build_multifactor() -> MultiFactorModel:
         # Default mix: 50% Momentum, 30% Low Vol, 20% Trend
         factors = {"momentum": 0.5, "low_vol": 0.3, "trend": 0.2}
-        return MultiFactorModel(factors=factors, top_k=max(2, len(sym_list)//3), lookback=lookback)
+        return MultiFactorModel(
+            factors=factors,
+            factor_weights=factor_weights,
+            top_k=max(2, len(sym_list)//3),
+            lookback=lookback,
+            weighting=factor_weighting,
+            benchmark=benchmark_sym if benchmark_sym in sym_list else None,
+        )
 
     model_map = {
         "equal_weight": lambda: EqualWeightModel(),

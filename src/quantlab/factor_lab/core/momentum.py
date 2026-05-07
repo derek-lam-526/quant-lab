@@ -1,6 +1,8 @@
 from __future__ import annotations
-import polars as pl
+
 import numpy as np
+import polars as pl
+
 
 def compute_momentum_score(prices: pl.DataFrame, lookback: int = 252) -> pl.DataFrame:
     """
