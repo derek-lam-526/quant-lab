@@ -88,6 +88,28 @@ pytest
 pytest tests/test_qdata/ -v
 ```
 
+## Indicator Library
+
+QuantLab indicators are Polars expressions, so they can be aliased in eager or lazy
+queries and reused across wide price matrices:
+
+```python
+import polars as pl
+from quantlab.indicators import donchian_channels, rsi, rolling_vwap, wma
+
+lower, mid, upper = donchian_channels("high", "low", window=20)
+
+features = bars.lazy().select([
+    "timestamp",
+    wma("close", window=10).alias("wma_10"),
+    rsi("close", window=14).alias("rsi_14"),
+    rolling_vwap("close", "volume", window=20).alias("vwap_20"),
+    lower.alias("donchian_lower_20"),
+    mid.alias("donchian_mid_20"),
+    upper.alias("donchian_upper_20"),
+]).collect()
+```
+
 ## Data Architecture
 
 The data lake uses a **medallion architecture**:

@@ -40,6 +40,18 @@ class Settings(BaseSettings):
     def gold_dir(self) -> Path:
         return self.data_dir / "gold"
 
+    @property
+    def portfolio_runs_dir(self) -> Path:
+        return self.runs_dir / "portfolio"
+
+    @property
+    def trading_runs_dir(self) -> Path:
+        return self.runs_dir / "trading"
+
+    @property
+    def factor_runs_dir(self) -> Path:
+        return self.runs_dir / "factor"
+
     def ensure_dirs(self) -> None:
         """Create all data directories if they don't exist."""
         for path in [
@@ -53,6 +65,9 @@ class Settings(BaseSettings):
             self.gold_dir / "features",
             self.gold_dir / "signals",
             self.runs_dir,
+            self.portfolio_runs_dir,
+            self.trading_runs_dir,
+            self.factor_runs_dir,
         ]:
             path.mkdir(parents=True, exist_ok=True)
 

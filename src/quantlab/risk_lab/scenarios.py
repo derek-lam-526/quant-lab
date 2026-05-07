@@ -5,9 +5,10 @@ Allows replaying historical shocks or simulating sudden synthetic shocks.
 
 from __future__ import annotations
 
-import polars as pl
 from dataclasses import dataclass
-from typing import Optional
+
+import numpy as np
+import polars as pl
 
 
 @dataclass
@@ -19,15 +20,23 @@ class StressScenario:
 
 # Standard historical scenarios
 HISTORICAL_SCENARIOS = {
-    "black_monday": StressScenario("Black Monday", "1987-10-14", "1987-10-30", "1987 Market Crash"),
+    "black_monday": StressScenario(
+        "Black Monday", "1987-10-14", "1987-10-30", "1987 Market Crash"
+    ),
     "dot_com": StressScenario("Dot-Com Crash", "2000-03-01", "2002-10-09", "Tech bubble burst"),
-    "gfc": StressScenario("Global Financial Crisis", "2007-10-09", "2009-03-09", "Subprime mortgage crisis"),
-    "euro_debt": StressScenario("European Debt Crisis", "2011-04-15", "2011-10-04", "Sovereign debt crisis"),
+    "gfc": StressScenario(
+        "Global Financial Crisis", "2007-10-09", "2009-03-09", "Subprime mortgage crisis"
+    ),
+    "euro_debt": StressScenario(
+        "European Debt Crisis", "2011-04-15", "2011-10-04", "Sovereign debt crisis"
+    ),
     "covid": StressScenario("COVID-19 Crash", "2020-02-19", "2020-03-23", "Global pandemic shock"),
-    "rate_shock": StressScenario("2022 Rate Shock", "2022-01-01", "2022-10-12", "Inflation and rapid rate hikes"),
+    "rate_shock": StressScenario(
+        "2022 Rate Shock", "2022-01-01", "2022-10-12", "Inflation and rapid rate hikes"
+    ),
 }
 
-def apply_historical_scenario(equity_curve: pl.DataFrame, scenario_id: str) -> Optional[pl.DataFrame]:
+def apply_historical_scenario(equity_curve: pl.DataFrame, scenario_id: str) -> pl.DataFrame | None:
     """
     Extracts the portion of the equity curve that overlaps with the historical scenario.
     Returns a normalized equity curve starting at 1.0, or None if no overlap.
@@ -55,7 +64,12 @@ def apply_historical_scenario(equity_curve: pl.DataFrame, scenario_id: str) -> O
         (pl.col("benchmark_value") / bench_start).alias("benchmark_value"),
     ])
 
-def generate_synthetic_shock(returns: pl.Series, shock_pct: float = -0.20, recovery_days: int = 60) -> pl.Series:
+def generate_synthetic_shock(
+    returns: pl.Series,
+    shock_pct: float = -0.20,
+    recovery_days: int = 60,
+    seed: int | None = None,
+) -> pl.Series:
     """
     Simulates a sudden shock drop of `shock_pct` on day 1, followed by a linear 
     drift/recovery over `recovery_days`.
@@ -65,7 +79,8 @@ def generate_synthetic_shock(returns: pl.Series, shock_pct: float = -0.20, recov
     
     # Inject shock at a random point in the middle
     if n > recovery_days + 10:
-        shock_idx = np.random.randint(5, n - recovery_days - 5)
+        rng = np.random.default_rng(seed)
+        shock_idx = rng.integers(5, n - recovery_days - 5)
         shocked[shock_idx] = shock_pct
         
         # Smooth recovery

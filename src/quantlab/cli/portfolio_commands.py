@@ -173,6 +173,8 @@ def backtest_cmd(
         allocation_lookback=lookback,
         slippage_bps=slippage,
         benchmark=benchmark_sym,
+        layer=layer,
+        price_col=price_col,
     )
 
     backtester = PortfolioBacktester(price_matrix)
@@ -242,7 +244,9 @@ def backtest_cmd(
 
 
 @app.command("runs")
-def list_runs_cmd() -> None:
+def list_runs_cmd(
+    limit: int = typer.Option(50, "--limit", "-n", help="Maximum runs to show"),
+) -> None:
     """List all saved portfolio backtest runs."""
     from quantlab.portfolio_lab.run_manager import list_runs
 
@@ -257,7 +261,7 @@ def list_runs_cmd() -> None:
     table.add_column("Sharpe", justify="right")
     table.add_column("Max DD", justify="right")
 
-    for r in runs:
+    for r in runs[:limit]:
         cagr = r.get("cagr_pct") or 0
         sharpe = r.get("sharpe") or 0
         mdd = r.get("max_drawdown_pct") or 0
@@ -269,3 +273,64 @@ def list_runs_cmd() -> None:
         )
 
     console.print(table)
+
+    if len(runs) > limit:
+        console.print(
+            f"[dim]Showing {limit} of {len(runs)} runs. "
+            "Use `quantlab portfolio prune-runs --keep 20` to preview cleanup.[/dim]"
+        )
+
+
+@app.command("prune-runs")
+def prune_runs_cmd(
+    keep: int = typer.Option(20, "--keep", help="Number of newest runs to keep"),
+    yes: bool = typer.Option(False, "--yes", help="Actually delete old runs"),
+) -> None:
+    """Preview or delete older saved portfolio runs."""
+    from quantlab.portfolio_lab.run_manager import prune_runs
+
+    removed = prune_runs(keep=keep, dry_run=not yes)
+    action = "Would remove" if not yes else "Removed"
+    if not removed:
+        console.print("[green]No old runs to prune.[/green]")
+        return
+
+    table = Table(title=f"{action} {len(removed)} old runs", header_style="bold cyan")
+    table.add_column("Run ID", style="cyan", max_width=70)
+    table.add_column("CAGR", justify="right")
+    table.add_column("Sharpe", justify="right")
+    table.add_column("Max DD", justify="right")
+    for run in removed:
+        table.add_row(
+            run["run_id"],
+            f"{run.get('cagr_pct') or 0:+.1f}%",
+            f"{run.get('sharpe') or 0:.3f}",
+            f"{run.get('max_drawdown_pct') or 0:.1f}%",
+        )
+    console.print(table)
+    if not yes:
+        console.print("[dim]Dry run only. Re-run with --yes to delete these folders.[/dim]")
+
+
+@app.command("organize-runs")
+def organize_runs_cmd(
+    yes: bool = typer.Option(False, "--yes", help="Actually move legacy root runs"),
+) -> None:
+    """Preview or move legacy root runs into runs/portfolio and runs/trading."""
+    from quantlab.portfolio_lab.run_manager import organize_runs
+
+    moves = organize_runs(dry_run=not yes)
+    action = "Would move" if not yes else "Moved"
+    if not moves:
+        console.print("[green]No legacy root runs need organizing.[/green]")
+        return
+
+    table = Table(title=f"{action} {len(moves)} legacy runs", header_style="bold cyan")
+    table.add_column("Run ID", style="cyan", max_width=52)
+    table.add_column("Type")
+    table.add_column("Target", max_width=72)
+    for move in moves:
+        table.add_row(move["run_id"], move["lab_type"], move["target"])
+    console.print(table)
+    if not yes:
+        console.print("[dim]Dry run only. Re-run with --yes to move these folders.[/dim]")

@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 import logging
-from pathlib import Path
 
 import typer
 import numpy as np
 import polars as pl
 from rich.console import Console
 from rich.panel import Panel
+from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.table import Table
 
 from quantlab.risk_lab.monte_carlo import (
@@ -20,15 +20,117 @@ from quantlab.risk_lab.monte_carlo import (
     simulate_gaussian_copula,
     evaluate_paths,
 )
+from quantlab.risk_lab.engine import RiskSimulationConfig
+from quantlab.risk_lab.engine import run_risk_simulation
+from quantlab.risk_lab.report import generate_risk_report
+from quantlab.portfolio_lab.run_manager import resolve_run_path
 
 logger = logging.getLogger(__name__)
 app = typer.Typer(rich_markup_mode="rich", no_args_is_help=True)
 console = Console()
 
 
+@app.command("simulate")
+def simulate_cmd(
+    run_id: str = typer.Option(..., "--run", "-r", help="ID/Path of a saved portfolio run"),
+    method: str = typer.Option(
+        "stationary_bootstrap",
+        "--method",
+        "-m",
+        help=(
+            "Simulation method: bootstrap | block_bootstrap | stationary_bootstrap | "
+            "permutation | normal | t | gaussian_copula | t_copula | garch | heston | regime"
+        ),
+    ),
+    mode: str = typer.Option("auto", "--mode", help="auto | replay | returns"),
+    sims: int = typer.Option(1000, "--sims", "-n", help="Number of simulations"),
+    seed: int | None = typer.Option(None, "--seed", help="Random seed for reproducible runs"),
+    block_size: int = typer.Option(20, "--block-size", help="Bootstrap average/block size"),
+    sample_paths: int = typer.Option(20, "--sample-paths", help="Number of paths to save in sample artifact"),
+    no_report: bool = typer.Option(False, "--no-report", help="Skip HTML risk report generation"),
+) -> None:
+    """Run professional risk simulation with replay when saved run metadata allows it."""
+    if mode not in {"auto", "replay", "returns"}:
+        console.print("[red]Invalid --mode:[/red] choose auto, replay, or returns")
+        raise typer.Exit(1)
+    try:
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("{task.description}"),
+            BarColumn(),
+            TextColumn("{task.completed}/{task.total}"),
+            TimeElapsedColumn(),
+            console=console,
+        ) as progress:
+            task = progress.add_task("Running risk simulation...", total=sims)
+
+            def update_progress(done: int, total: int) -> None:
+                progress.update(task, completed=done, total=total)
+
+            result = run_risk_simulation(
+                RiskSimulationConfig(
+                    run_id=run_id,
+                    method=method,
+                    mode=mode,  # type: ignore[arg-type]
+                    n_sims=sims,
+                    seed=seed,
+                    block_size=block_size,
+                    sample_paths=sample_paths,
+                    progress_callback=update_progress,
+                )
+            )
+            progress.update(task, completed=sims)
+    except Exception as exc:
+        console.print(f"[red]Risk simulation failed:[/red] {exc}")
+        raise typer.Exit(1) from exc
+
+    s = result.summary
+    warnings = result.calibration.get("warnings", [])
+    console.print(Panel(
+        f"[bold cyan]Risk Simulation[/bold cyan]\n"
+        f"Mode: {result.mode}  |  Method: {result.method}  |  Simulations: {s['simulations']:,}",
+        border_style="cyan",
+    ))
+
+    table = Table(show_header=True, header_style="bold cyan")
+    table.add_column("Metric")
+    table.add_column("Value", justify="right")
+    table.add_row("Initial Wealth", f"${s['initial_wealth']:,.2f}")
+    table.add_row("Median Terminal Wealth", f"${s['median_terminal_wealth']:,.2f}")
+    table.add_row("5th Percentile Wealth", f"[red]${s['percentile_5_terminal_wealth']:,.2f}[/red]")
+    table.add_row("1st Percentile Wealth", f"[red]${s['percentile_1_terminal_wealth']:,.2f}[/red]")
+    table.add_row("Expected Shortfall Wealth", f"[red]${s['expected_shortfall_terminal_wealth']:,.2f}[/red]")
+    table.add_row("Probability of Loss", f"{s['prob_loss']*100:.1f}%")
+    table.add_row("Median Max Drawdown", f"{s['median_max_drawdown_pct']:.1f}%")
+    table.add_row("5th Percentile Max Drawdown", f"[red]{s['percentile_5_max_drawdown_pct']:.1f}%[/red]")
+    table.add_row("P(Max DD <= -20%)", f"{s['prob_drawdown_20']*100:.1f}%")
+    table.add_row("Median CVaR 95%", f"{s['median_cvar_95_pct']:.2f}%")
+    table.add_row("Median Turnover", f"{s['median_turnover_pct']:.2f}%")
+    table.add_row("Median Rebalance Cost", f"{s['median_rebalance_cost_pct']:.3f}%")
+    console.print(table)
+
+    if warnings:
+        warn_table = Table(title="Calibration Warnings", show_header=False)
+        warn_table.add_column("Warning")
+        for warning in warnings:
+            warn_table.add_row(str(warning))
+        console.print(warn_table)
+
+    console.print(f"\n[dim]Artifacts saved to:[/dim] [cyan]{result.output_dir}[/cyan]")
+    for name, path in result.artifacts.items():
+        console.print(f"[dim]- {name}:[/dim] [cyan]{path}[/cyan]")
+    if not no_report:
+        try:
+            report_path = generate_risk_report(result)
+            console.print(f"[dim]- report:[/dim] [cyan]{report_path}[/cyan]")
+            console.print(f"\n[dim]Open with:[/dim]  open {report_path}")
+        except Exception as exc:
+            console.print(f"[yellow]Risk report generation failed:[/yellow] {exc}")
+
+
 @app.command("montecarlo")
 def montecarlo_cmd(
-    run_id: str = typer.Option(..., "--run", "-r", help="ID/Path of a saved backtest run in runs/"),
+    run_id: str = typer.Option(..., "--run", "-r", help="ID/Path of a saved portfolio run"),
     method: str = typer.Option("permutation", "--method", "-m", 
         help="Simulation method: permutation | bootstrap | block_bootstrap | normal | t | copula"),
     sims: int = typer.Option(1000, "--sims", "-n", help="Number of Monte Carlo simulations"),
@@ -36,9 +138,10 @@ def montecarlo_cmd(
     """
     Run Monte Carlo simulations on a saved portfolio backtest.
     """
-    run_path = Path("runs") / run_id
-    if not run_path.exists():
-        console.print(f"[red]Run not found:[/red] {run_path}")
+    try:
+        run_path = resolve_run_path(run_id)
+    except FileNotFoundError:
+        console.print(f"[red]Portfolio run not found:[/red] {run_id}")
         raise typer.Exit(1)
         
     # Load historical portfolio returns
@@ -128,12 +231,16 @@ def montecarlo_cmd(
 
 @app.command("stress")
 def stress_cmd(
-    run_id: str = typer.Option(..., "--run", "-r", help="ID/Path of a saved backtest run in runs/"),
+    run_id: str = typer.Option(..., "--run", "-r", help="ID/Path of a saved portfolio run"),
     scenario: str = typer.Option("gfc", "--scenario", "-s", help="Scenario: gfc | covid | dot_com | black_monday | euro_debt | rate_shock | synthetic"),
     shock_pct: float = typer.Option(-0.20, "--shock", help="Synthetic shock size (e.g. -0.20)"),
 ) -> None:
     """Run a stress test scenario on the historical portfolio equity curve."""
-    run_path = Path("runs") / run_id
+    try:
+        run_path = resolve_run_path(run_id)
+    except FileNotFoundError:
+        console.print(f"[red]Portfolio run not found:[/red] {run_id}")
+        raise typer.Exit(1)
     eq_path = run_path / "equity_curve.parquet"
     if not eq_path.exists():
         console.print(f"[red]Equity curve missing in run:[/red] {run_path}")
@@ -199,12 +306,16 @@ def stress_cmd(
 
 @app.command("regime")
 def regime_cmd(
-    run_id: str = typer.Option(..., "--run", "-r", help="ID/Path of a saved backtest run in runs/"),
+    run_id: str = typer.Option(..., "--run", "-r", help="ID/Path of a saved portfolio run"),
     sims: int = typer.Option(1000, "--sims", "-n", help="Number of Monte Carlo simulations"),
     duration: int = typer.Option(252, "--duration", "-d", help="Simulation duration in days"),
 ) -> None:
     """Run a Markov Regime-Switching Monte Carlo simulation."""
-    run_path = Path("runs") / run_id
+    try:
+        run_path = resolve_run_path(run_id)
+    except FileNotFoundError:
+        console.print(f"[red]Portfolio run not found:[/red] {run_id}")
+        raise typer.Exit(1)
     ret_path = run_path / "returns.parquet"
     if not ret_path.exists():
         console.print(f"[red]Returns data missing in run:[/red] {run_path}")

@@ -6,11 +6,9 @@ All functions accept equity curve as a Polars Series or DataFrame column.
 from __future__ import annotations
 
 import math
-from typing import Optional
 
 import numpy as np
 import polars as pl
-
 
 TRADING_DAYS = 252
 
@@ -19,22 +17,34 @@ def _to_numpy(series: pl.Series) -> np.ndarray:
     return series.drop_nulls().to_numpy()
 
 
+def _finite(values: np.ndarray) -> np.ndarray:
+    return values[np.isfinite(values)]
+
+
 # ── Core return stats ──────────────────────────────────────────────────────────
 
 def total_return(equity: pl.Series) -> float:
     """Total return from start to end."""
-    vals = _to_numpy(equity)
+    vals = _finite(_to_numpy(equity).astype(float))
     if len(vals) < 2:
+        return 0.0
+    if vals[0] <= 0:
         return 0.0
     return float(vals[-1] / vals[0] - 1)
 
 
 def cagr(equity: pl.Series, periods_per_year: int = TRADING_DAYS) -> float:
     """Compound annual growth rate."""
-    vals = _to_numpy(equity)
+    vals = _finite(_to_numpy(equity).astype(float))
     if len(vals) < 2:
         return 0.0
+    if vals[0] <= 0 or periods_per_year <= 0:
+        return 0.0
+    if vals[-1] <= 0:
+        return -1.0
     n_years = len(vals) / periods_per_year
+    if n_years <= 0:
+        return 0.0
     return float((vals[-1] / vals[0]) ** (1 / n_years) - 1)
 
 
@@ -200,9 +210,13 @@ def best_worst_day(returns: pl.Series) -> tuple[float, float]:
 
 
 def ann_return_from_returns(returns: pl.Series, periods_per_year: int = TRADING_DAYS) -> float:
-    r = _to_numpy(returns)
-    if len(r) < 2: return 0.0
-    return float(np.prod(1 + r) ** (periods_per_year / len(r)) - 1)
+    r = _finite(_to_numpy(returns).astype(float))
+    if len(r) < 2 or periods_per_year <= 0:
+        return 0.0
+    gross = float(np.prod(1 + r))
+    if gross <= 0:
+        return -1.0
+    return float(gross ** (periods_per_year / len(r)) - 1)
 
 
 def beta(returns: pl.Series, benchmark_returns: pl.Series) -> float:
@@ -256,7 +270,11 @@ def information_ratio(
     return float(np.mean(active) / active_std * math.sqrt(periods_per_year))
 
 
-def jensens_alpha(returns: pl.Series, benchmark_returns: pl.Series, risk_free_rate: float = 0.0) -> float:
+def jensens_alpha(
+    returns: pl.Series,
+    benchmark_returns: pl.Series,
+    risk_free_rate: float = 0.0,
+) -> float:
     b = beta(returns, benchmark_returns)
     ann_r = ann_return_from_returns(returns)
     ann_b = ann_return_from_returns(benchmark_returns)
@@ -293,7 +311,7 @@ def compute_summary(
     returns: pl.Series,
     risk_free_rate: float = 0.04,
     label: str = "Strategy",
-    benchmark_returns: Optional[pl.Series] = None,
+    benchmark_returns: pl.Series | None = None,
 ) -> dict:
     """Compute all key metrics and return as a dict."""
     rf = risk_free_rate
@@ -324,7 +342,10 @@ def compute_summary(
     if benchmark_returns is not None:
         res["beta"] = round(beta(returns, benchmark_returns), 3)
         res["alpha_pct"] = round(jensens_alpha(returns, benchmark_returns, rf) * 100, 2)
-        res["correlation_to_benchmark"] = round(correlation_to_benchmark(returns, benchmark_returns), 3)
+        res["correlation_to_benchmark"] = round(
+            correlation_to_benchmark(returns, benchmark_returns),
+            3,
+        )
         res["tracking_error_pct"] = round(tracking_error(returns, benchmark_returns) * 100, 2)
         res["information_ratio"] = round(information_ratio(returns, benchmark_returns), 3)
         up, down = capture_ratios(returns, benchmark_returns)

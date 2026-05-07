@@ -815,7 +815,7 @@ def run_active_backtest(
 
     ts = datetime.now().strftime("%Y-%m-%dT%H-%M")
     slug = run_name.lower().replace(" ", "_").replace("/", "-")[:48]
-    run_dir = output_dir or settings.runs_dir / f"{ts}_{slug}"
+    run_dir = output_dir or settings.trading_runs_dir / f"{ts}_{slug}"
     _save_result(result, run_dir)
 
     if generate_report:

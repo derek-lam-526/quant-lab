@@ -16,13 +16,12 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Optional
 
 import numpy as np
 import polars as pl
 
-from quantlab.portfolio_lab.allocations import AllocationModel, FixedWeightModel
-from quantlab.portfolio_lab.metrics import compute_summary, drawdown_series
+from quantlab.portfolio_lab.allocations import AllocationModel
+from quantlab.portfolio_lab.metrics import compute_summary
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +34,7 @@ class BacktestConfig:
     name: str
     symbols: list[str]
     start_date: str                          # "YYYY-MM-DD"
-    end_date: Optional[str] = None           # None = use all available data
+    end_date: str | None = None             # None = use all available data
     initial_capital: float = 100_000.0
     rebalance_frequency: str = "monthly"     # "daily" | "weekly" | "monthly" | "quarterly" | "annual"
     allocation_lookback: int = 120           # bars fed to allocation model
@@ -44,6 +43,8 @@ class BacktestConfig:
     min_rebalance_drift: float = 0.0        # rebalance only if any weight drifts > X (0 = always)
     benchmark: str = "SPY"
     risk_free_rate: float = 0.04            # annual, used in Sharpe/Sortino
+    layer: str = "bronze"                   # data lake layer used for source prices
+    price_col: str = "adjusted_close"       # source price column used for the price matrix
 
 
 @dataclass
@@ -62,6 +63,8 @@ class BacktestResult:
     regime_history: pl.DataFrame = field(default_factory=pl.DataFrame)
     contribution: pl.DataFrame = field(default_factory=pl.DataFrame)
     rebalance_dates: list[date] = field(default_factory=list)
+    price_matrix: pl.DataFrame = field(default_factory=pl.DataFrame)
+    model_params: dict = field(default_factory=dict)
 
 
 # ── Rebalance schedule ─────────────────────────────────────────────────────────
@@ -393,7 +396,47 @@ class PortfolioBacktester:
             regime_history=regime_df,
             contribution=contribution_df,
             rebalance_dates=rebal_dates,
+            price_matrix=prices,
+            model_params=_extract_model_params(model),
         )
+
+
+def _extract_model_params(model: AllocationModel) -> dict:
+    """Capture JSON-friendly model settings needed for run replay."""
+    params: dict = {}
+    for attr in (
+        "lookback",
+        "top_k",
+        "equal_weight_winners",
+        "max_weight",
+        "min_weight",
+        "target_vol",
+        "max_leverage",
+        "move_to_cash",
+        "default_model",
+    ):
+        if hasattr(model, attr):
+            value = getattr(model, attr)
+            if isinstance(value, (str, int, float, bool)) or value is None:
+                params[attr] = value
+
+    if hasattr(model, "_weights"):
+        params["weights"] = dict(getattr(model, "_weights"))
+    if hasattr(model, "benchmark"):
+        params["benchmark"] = getattr(model, "benchmark")
+    if hasattr(model, "regime_detector") and hasattr(model.regime_detector, "benchmark"):
+        params["benchmark"] = model.regime_detector.benchmark
+    if hasattr(model, "core_model"):
+        params["core_model"] = {
+            "name": model.core_model.name,
+            "params": _extract_model_params(model.core_model),
+        }
+    if hasattr(model, "regime_models"):
+        params["regime_models"] = {
+            key: {"name": value.name, "params": _extract_model_params(value)}
+            for key, value in model.regime_models.items()
+        }
+    return params
 
 
 def _compute_rolling_metrics(
