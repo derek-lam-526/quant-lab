@@ -9,6 +9,7 @@ from quantlab.portfolio_lab.run_manager import (
     prune_runs,
     resolve_run_path,
 )
+from quantlab.trading_lab.run_manager import list_trading_runs, resolve_trading_run
 
 
 def _run_dir(base: Path, name: str, cagr: float) -> None:
@@ -74,6 +75,66 @@ def test_list_runs_uses_portfolio_namespace_and_ignores_trading_runs(tmp_path: P
     assert resolve_run_path("2026-01-03_portfolio_new", tmp_path) == (
         portfolio_root / "2026-01-03_portfolio_new"
     )
+
+
+def test_list_runs_includes_report_and_metadata_for_cli_filters(tmp_path: Path) -> None:
+    portfolio_root = tmp_path / "portfolio"
+    _run_dir(portfolio_root, "2026-01-04_portfolio_meta", 4)
+    run_path = portfolio_root / "2026-01-04_portfolio_meta"
+    (run_path / "report.html").write_text("")
+    (run_path / "metadata.json").write_text(
+        json.dumps({
+            "run_type": "portfolio",
+            "config": {
+                "name": "Core Momentum",
+                "symbols": ["SPY", "QQQ"],
+                "benchmark": "SPY",
+            },
+            "model": {"name": "momentum"},
+        }),
+        encoding="utf-8",
+    )
+
+    runs = list_runs(tmp_path)
+
+    assert runs[0]["model"] == "momentum"
+    assert runs[0]["symbols"] == "SPY,QQQ"
+    assert runs[0]["has_report"] is True
+    assert resolve_run_path("portfolio_meta", tmp_path) == run_path
+
+
+def test_trading_run_manager_lists_and_resolves_trading_namespace(tmp_path: Path) -> None:
+    trading_root = tmp_path / "trading"
+    run_path = trading_root / "2026-01-05_trading_macd"
+    run_path.mkdir(parents=True)
+    (run_path / "report.html").write_text("")
+    (run_path / "positions.parquet").write_text("")
+    (run_path / "signals.parquet").write_text("")
+    (run_path / "config.json").write_text(
+        json.dumps({
+            "lab_type": "trading",
+            "strategy": "macd_rsi",
+            "symbols": ["SPY", "QQQ"],
+            "benchmark": "SPY",
+        }),
+        encoding="utf-8",
+    )
+    (run_path / "metrics.json").write_text(
+        json.dumps({
+            "cagr_pct": 8.0,
+            "sharpe": 0.7,
+            "max_drawdown_pct": -12.0,
+            "total_return_pct": 16.0,
+        }),
+        encoding="utf-8",
+    )
+
+    runs = list_trading_runs(tmp_path)
+
+    assert runs[0]["strategy"] == "macd_rsi"
+    assert runs[0]["symbols"] == "SPY,QQQ"
+    assert runs[0]["has_report"] is True
+    assert resolve_trading_run("trading_macd", tmp_path) == run_path
 
 
 def test_organize_runs_moves_legacy_portfolio_and_trading_runs(tmp_path: Path) -> None:

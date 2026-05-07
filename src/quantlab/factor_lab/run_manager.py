@@ -131,6 +131,34 @@ def resolve_factor_run(run_id: str, run_dir: Path | None = None) -> Path:
     raise FileNotFoundError(f"Multiple factor runs match '{run_id}': {[m.name for m in matches]}")
 
 
+def list_factor_runs(run_dir: Path | None = None) -> list[dict[str, Any]]:
+    """List saved factor runs with summary metadata."""
+    base = factor_runs_dir(run_dir)
+    if not base.exists():
+        return []
+    runs = []
+    for path in sorted(base.iterdir(), reverse=True):
+        if not path.is_dir():
+            continue
+        metadata_path = path / "metadata.json"
+        if not metadata_path.exists():
+            continue
+        try:
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+            runs.append({
+                "run_id": path.name,
+                "path": str(path),
+                "universe": metadata.get("universe", ""),
+                "created_at": metadata.get("created_at", ""),
+                "factors": ",".join(metadata.get("factors", [])),
+                "horizons": ",".join(str(h) for h in metadata.get("horizons", [])),
+                "has_report": (path / "report.html").exists(),
+            })
+        except Exception:
+            pass
+    return runs
+
+
 def load_factor_weights(path_or_run: str | Path) -> dict[str, float]:
     """Load factor weights from JSON, a run directory, or return parsed JSON dict."""
 

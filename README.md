@@ -1,107 +1,149 @@
 # QuantLab
 
-Local quant research platform for portfolio construction, active trading strategy development, and risk simulation.
+QuantLab is a local quantitative research lab for market data ingestion, portfolio construction, factor research, risk simulation, and active trading backtests. It is built around a Typer CLI, a Parquet-backed data lake, and Polars-based indicator and transformation utilities.
 
 ## Quick Start
 
 ```bash
-# Activate conda environment
-conda activate quant-lab
-
-# Install the package
+# Create or activate a Python 3.12 environment first
 pip install -e ".[dev]"
 
-# Copy and fill in your API keys
+# Optional: install the ML extras used by the factor and modeling labs
+pip install -e ".[ml]"
+
+# Copy API credentials if you plan to use Alpaca
 cp .env.example .env
-# Edit .env → add your Alpaca API key/secret
 
-# Verify installation
+# Sanity check the CLI
 quantlab --version
-
-# See all commands
 quantlab --help
 ```
 
-## Project Structure
+If you only want the runtime dependencies, install `.` without the extra test and tooling packages.
+
+## What's Included
+
+- `data` for market data ingestion, validation, coverage checks, and DuckDB SQL queries.
+- `portfolio` for cross-sectional allocation models and portfolio backtests.
+- `factor` for factor screening, composite scoring, research, and optimization.
+- `risk` for Monte Carlo simulation, stress testing, and regime-aware risk analysis.
+- `trading` for event-driven active trading strategies and reporting.
+- `indicators` for reusable Polars expression helpers.
+
+## Project Layout
 
 ```
 quant-lab/
-├── src/quantlab/
-│   ├── cli/              # Typer CLI entry points
-│   ├── qdata/            # Shared data layer (sources, storage, validation)
-│   ├── portfolio_lab/    # Portfolio construction & backtesting  [Phase 2]
-│   ├── trading_lab/      # Active strategy backtesting           [Phase 6]
-│   ├── factor_lab/       # Factor analysis & attribution         [Phase 4]
-│   ├── ml_lab/           # ML experiments                        [Phase 7]
-│   └── risk_lab/         # Stress testing & Monte Carlo          [Phase 5]
-├── configs/
-│   ├── universes/        # Asset universe definitions (YAML)
-│   ├── portfolio/        # Portfolio strategy configs
-│   └── trading/          # Trading strategy configs
-├── data/                 # Local Parquet data lake (gitignored)
-│   ├── raw/              # Raw API responses
-│   ├── bronze/           # Unified canonical bars
-│   ├── silver/           # Cleaned bars, returns, prices
-│   └── gold/             # Features, signals
-├── runs/                 # Saved backtest results (gitignored)
-├── notebooks/            # Exploratory research
-└── tests/                # pytest test suite
+|-- configs/
+|   `-- universes/        # YAML universe definitions used by the CLI
+|-- data/                 # Local Parquet data lake
+|   |-- raw/              # Original vendor responses
+|   |-- bronze/           # Canonical bar data
+|   |-- silver/           # Cleaned bars, adjusted prices, and returns
+|   `-- gold/             # Features, signals, and derived outputs
+|-- docs/                 # Supporting reference docs
+|-- runs/                 # Saved portfolio, factor, risk, and trading artifacts
+|-- src/quantlab/
+|   |-- cli/              # Top-level CLI and subcommand groups
+|   |-- qdata/            # Data sources, storage, transforms, validation
+|   |-- portfolio_lab/    # Portfolio backtesting and reporting
+|   |-- factor_lab/       # Factor research and optimization
+|   |-- risk_lab/         # Simulation, stress testing, scenarios
+|   |-- trading_lab/      # Active trading strategies and backtesting
+|   |-- indicators/       # Polars-based technical indicators
+|   `-- reports/          # Shared reporting utilities
+`-- tests/                # pytest suite
 ```
 
-## Data Commands
+## CLI Overview
+
+The CLI entry point is `quantlab`. Use `quantlab <group> --help` to inspect any subcommand group.
+
+| Group | Purpose | Common commands |
+|------|---------|-----------------|
+| `data` | Ingest, validate, and query bars | `ingest`, `validate`, `coverage`, `query`, `universes` |
+| `portfolio` | Backtest allocation models and inspect saved portfolio runs | `backtest`, `runs`, `report` |
+| `factor` | Cross-sectional factor workflows | `screen`, `composite`, `research`, `optimize`, `report` |
+| `risk` | Scenario analysis and Monte Carlo | `simulate`, `montecarlo`, `stress`, `regime` |
+| `trading` | Active trading strategies | `run`, `runs`, `report` |
+| `runs` | Cross-lab saved-run management | `prune`, `organize`, `organise` |
+
+Examples:
 
 ```bash
-# Ingest Yahoo daily bars for core ETF universe
 quantlab data ingest --universe core_etfs --source yahoo
-
-# Ingest specific symbols
-quantlab data ingest --symbols SPY,QQQ,BND,GLD --source yahoo --start 2010-01-01
-
-# Ingest Alpaca intraday bars
-quantlab data ingest --symbols SPY,QQQ --source alpaca --timeframe 15m --start 2024-01-01
-
-# Check data coverage
-quantlab data coverage --universe core_etfs
-
-# Validate data quality
-quantlab data validate --universe core_etfs
-
-# Run SQL queries against the data lake
-quantlab data query "SELECT symbol, COUNT(*) as bars FROM silver_bars GROUP BY symbol"
-
-# List available universes
-quantlab data universes
+quantlab portfolio backtest --universe core_etfs --model risk_parity
+quantlab factor research --universe sector_etfs
+quantlab risk simulate --run <run-id>
+quantlab trading run --strategy macd_rsi --universe core_etfs
 ```
 
-## Available Universes
+## Data Workflow
+
+QuantLab stores market data in a simple medallion-style layout:
+
+| Layer | Path | Notes |
+|------|------|------|
+| Raw | `data/raw/` | Vendor responses preserved as received |
+| Bronze | `data/bronze/` | Canonical bar schema used by the rest of the system |
+| Silver | `data/silver/` | Cleaned bars, adjusted prices, and returns |
+| Gold | `data/gold/` | Features, signals, and derived research outputs |
+
+Typical commands:
+
+```bash
+# Load a configured universe from Yahoo Finance
+quantlab data ingest --universe core_etfs --source yahoo
+
+# Pull a custom symbol list
+quantlab data ingest --symbols SPY,QQQ,BND,GLD --source yahoo --start 2010-01-01
+
+# Pull intraday bars from Alpaca
+quantlab data ingest --symbols SPY,QQQ --source alpaca --timeframe 15m --start 2024-01-01
+
+# Check storage coverage and data quality
+quantlab data coverage --universe core_etfs
+quantlab data validate --universe core_etfs
+
+# Query the lake directly
+quantlab data query "SELECT symbol, COUNT(*) AS bars FROM bronze_bars GROUP BY symbol"
+```
+
+If you use Alpaca, populate `.env` from `.env.example` with your API credentials and feed selection.
+
+## Universes
+
+Universe definitions live in [configs/universes](configs/universes).
 
 | Name | Symbols | Description |
 |------|---------|-------------|
-| `core_etfs` | SPY, QQQ, BND, SGOV, GLD | Broad portfolio basket |
-| `sector_etfs` | XLP, XLF, XLK, XLE, XLV, XLU, XLI, XLY, XLB, XLRE | All SPDR sector ETFs |
-| `defensive_basket` | SPY, XLP, XLV, GLD, BND, SGOV | Defensive/risk-off research |
+| `core_etfs` | SPY, QQQ, BND, SGOV, GLD | Broad equity, bond, gold, and cash-proxy basket |
+| `sector_etfs` | XLP, XLF, XLK, XLE, XLV, XLU, XLI, XLY, XLB, XLRE | US sector rotation and factor research universe |
+| `defensive_basket` | SPY, XLP, XLV, GLD, BND, SGOV | Defensive and risk-off research basket |
 
-## Running Tests
+All three definitions specify a benchmark, start date, and Yahoo as the default source.
 
-```bash
-pytest
-pytest tests/test_qdata/ -v
-```
+## Research Modules
 
-## Indicator Library
+QuantLab's packages are organized by workflow rather than by asset class:
 
-QuantLab indicators are Polars expressions, so they can be aliased in eager or lazy
-queries and reused across wide price matrices:
+- `portfolio_lab` contains allocation models such as equal weight, inverse volatility, risk parity, momentum, regime-aware, and multifactor portfolios.
+- `factor_lab` provides momentum, low-volatility, and trend factor scoring, plus composite and walk-forward optimization flows.
+- `risk_lab` runs historical stress scenarios and probabilistic simulations such as bootstrap, parametric, and copula-based paths.
+- `trading_lab` contains active strategies such as MACD + RSI, statistical arbitrage, and Bollinger reversion.
+- `indicators` exports Polars expression helpers like `sma`, `ema`, `rsi`, `bollinger_bands`, `donchian_channels`, and `rolling_vwap`.
+
+Example indicator usage:
 
 ```python
 import polars as pl
-from quantlab.indicators import donchian_channels, rsi, rolling_vwap, wma
+from quantlab.indicators import donchian_channels, rsi, rolling_vwap, sma
 
 lower, mid, upper = donchian_channels("high", "low", window=20)
 
 features = bars.lazy().select([
     "timestamp",
-    wma("close", window=10).alias("wma_10"),
+    sma("close", window=10).alias("sma_10"),
     rsi("close", window=14).alias("rsi_14"),
     rolling_vwap("close", "volume", window=20).alias("vwap_20"),
     lower.alias("donchian_lower_20"),
@@ -110,42 +152,21 @@ features = bars.lazy().select([
 ]).collect()
 ```
 
-## Data Architecture
+## Reports And Artifacts
 
-The data lake uses a **medallion architecture**:
+Backtests and simulations save outputs under `runs/`. Portfolio runs write performance metrics and HTML reports, while risk and trading workflows write their own artifact bundles alongside the saved run directory.
 
-| Layer | Path | Contents |
-|-------|------|----------|
-| Raw | `data/raw/` | Original API responses (never modified) |
-| Bronze | `data/bronze/bars/` | Canonical schema bars, appended |
-| Silver | `data/silver/` | Validated, returns, adjusted prices |
-| Gold | `data/gold/` | Features, signals, backtest results |
+If you need to interpret trading tear sheets, start with [docs/trading_report_metrics.md](docs/trading_report_metrics.md).
 
-All layers are queryable via DuckDB SQL using `quantlab data query`.
+## Testing
 
-## Environment Variables
-
-Copy `.env.example` → `.env` and fill in:
-
-```
-ALPACA_API_KEY=...
-ALPACA_SECRET_KEY=...
-ALPACA_FEED=iex          # or "sip" for full market feed
+```bash
+pytest
+pytest tests/test_qdata/ -v
+pytest tests/test_portfolio_lab/ -v
 ```
 
-## Documentation & Tutorials
-If you are new to QuantLab, check out the comprehensive [Strategy Development Tutorial](TUTORIAL.md) to learn how to:
-- Build cross-sectional Portfolio Allocation models
-- Develop high-frequency Active Trading strategies using the native Indicator library
-- Define custom Risk Stress Scenarios
-- Expand the Monte Carlo Probabilistic Engine
+## Further Reading
 
-## Development Roadmap
-
-- [x] **Phase 1**: Data foundation (qdata, CLI, storage)
-- [ ] **Phase 2**: Basic portfolio backtester
-- [ ] **Phase 3**: Model-driven portfolio construction
-- [ ] **Phase 4**: Factor lab
-- [ ] **Phase 5**: Risk & Monte Carlo simulation lab
-- [ ] **Phase 6**: Multi-asset trading lab
-- [ ] **Phase 7**: ML lab
+- [TUTORIAL.md](TUTORIAL.md) for a deeper walkthrough of portfolio and trading strategy development.
+- [docs/trading_report_metrics.md](docs/trading_report_metrics.md) for a guide to interpreting trading reports.

@@ -17,6 +17,56 @@ app = typer.Typer(rich_markup_mode="rich", no_args_is_help=True)
 console = Console()
 
 
+def _warn_missing_data(symbols: list[str], df, layer: str) -> None:
+    present = (
+        set(df["symbol"].unique().to_list())
+        if not df.is_empty() and "symbol" in df.columns
+        else set()
+    )
+    missing = [s for s in symbols if s not in present]
+    if missing:
+        console.print(
+            "[yellow]Missing ingested data for:[/yellow] "
+            f"{', '.join(missing)}\n"
+            f"[dim]Run: quantlab data ingest --symbols {','.join(missing)} "
+            f"--source yahoo --layer {layer}[/dim]"
+        )
+
+
+def _filter_sort_runs(
+    runs: list[dict],
+    query: str | None,
+    sort_by: str,
+    descending: bool,
+    limit: int,
+) -> list[dict]:
+    if query:
+        terms = [term.strip().lower() for term in query.split(",") if term.strip()]
+        runs = [
+            run
+            for run in runs
+            if all(term in " ".join(str(v).lower() for v in run.values()) for term in terms)
+        ]
+
+    sort_key = {
+        "date": "run_id",
+        "cagr": "cagr_pct",
+        "sharpe": "sharpe",
+        "drawdown": "max_drawdown_pct",
+        "return": "total_return_pct",
+    }.get(sort_by, "run_id")
+
+    def key(run: dict) -> str | float:
+        value = run.get(sort_key)
+        if value is None:
+            return -float("inf") if descending else float("inf")
+        if isinstance(value, (int, float, str)):
+            return value
+        return str(value)
+
+    return sorted(runs, key=key, reverse=descending)[:limit]
+
+
 @app.command("backtest")
 def backtest_cmd(
     symbols: Optional[str] = typer.Option(None, "--symbols", "-s",
@@ -100,8 +150,12 @@ def backtest_cmd(
         df = store.read_bars(layer=layer, dataset="bars", symbols=sym_list_with_bench)
         if df.is_empty():
             console.print(f"[red]No data found in {layer}/bars.[/red]")
-            console.print(f"[dim]Run: quantlab data ingest --symbols {','.join(sym_list)} --source yahoo[/dim]")
+            console.print(
+                f"[dim]Run: quantlab data ingest --symbols {','.join(sym_list_with_bench)} "
+                f"--source yahoo --layer {layer}[/dim]"
+            )
             raise typer.Exit(1)
+        _warn_missing_data(sym_list_with_bench, df, layer)
 
         # Build wide price matrix using adjusted_close (fall back to close)
         price_col = "adjusted_close" if df["adjusted_close"].null_count() < len(df) * 0.5 else "close"
@@ -246,91 +300,76 @@ def backtest_cmd(
 @app.command("runs")
 def list_runs_cmd(
     limit: int = typer.Option(50, "--limit", "-n", help="Maximum runs to show"),
+    query: str | None = typer.Option(
+        None,
+        "--filter",
+        "-f",
+        help="Comma-separated filters across run id, model, symbols, benchmark",
+    ),
+    sort_by: str = typer.Option(
+        "date",
+        "--sort",
+        help="date | cagr | sharpe | drawdown | return",
+    ),
+    ascending: bool = typer.Option(False, "--asc", help="Sort ascending"),
 ) -> None:
     """List all saved portfolio backtest runs."""
     from quantlab.portfolio_lab.run_manager import list_runs
 
-    runs = list_runs()
+    runs = _filter_sort_runs(list_runs(), query, sort_by, not ascending, limit)
     if not runs:
-        console.print("[yellow]No runs found.[/yellow]")
+        console.print("[yellow]No portfolio runs found.[/yellow]")
         return
 
-    table = Table(title="Saved Backtest Runs", show_lines=False, header_style="bold cyan")
+    table = Table(title="Saved Portfolio Runs", show_lines=False, header_style="bold cyan")
     table.add_column("Run ID", style="cyan", max_width=50)
+    table.add_column("Model")
+    table.add_column("Symbols", max_width=28)
     table.add_column("CAGR", justify="right")
     table.add_column("Sharpe", justify="right")
     table.add_column("Max DD", justify="right")
+    table.add_column("Report", justify="center")
 
-    for r in runs[:limit]:
+    for r in runs:
         cagr = r.get("cagr_pct") or 0
         sharpe = r.get("sharpe") or 0
         mdd = r.get("max_drawdown_pct") or 0
         table.add_row(
             r["run_id"][:50],
+            str(r.get("model", "")),
+            str(r.get("symbols", "")),
             f"[{'green' if cagr > 0 else 'red'}]{cagr:+.1f}%[/]",
             f"[{'green' if sharpe > 1 else 'yellow' if sharpe > 0 else 'red'}]{sharpe:.3f}[/]",
             f"[red]{mdd:.1f}%[/]",
+            "yes" if r.get("has_report") else "no",
         )
 
     console.print(table)
 
-    if len(runs) > limit:
+    total_runs = len(list_runs())
+    if total_runs > limit:
         console.print(
-            f"[dim]Showing {limit} of {len(runs)} runs. "
-            "Use `quantlab portfolio prune-runs --keep 20` to preview cleanup.[/dim]"
+            f"[dim]Showing {len(runs)} of {total_runs} runs. "
+            "Use `quantlab runs prune --lab portfolio --keep 20` to preview cleanup.[/dim]"
         )
 
 
-@app.command("prune-runs")
-def prune_runs_cmd(
-    keep: int = typer.Option(20, "--keep", help="Number of newest runs to keep"),
-    yes: bool = typer.Option(False, "--yes", help="Actually delete old runs"),
+@app.command("report")
+def report_cmd(
+    run: str = typer.Option(..., "--run", help="Portfolio run id, partial id, or run directory"),
+    open_report: bool = typer.Option(False, "--open", help="Open the HTML report in a browser"),
 ) -> None:
-    """Preview or delete older saved portfolio runs."""
-    from quantlab.portfolio_lab.run_manager import prune_runs
+    """Show the report path for a saved portfolio run."""
+    import webbrowser
 
-    removed = prune_runs(keep=keep, dry_run=not yes)
-    action = "Would remove" if not yes else "Removed"
-    if not removed:
-        console.print("[green]No old runs to prune.[/green]")
-        return
+    from quantlab.portfolio_lab.run_manager import resolve_run_path
 
-    table = Table(title=f"{action} {len(removed)} old runs", header_style="bold cyan")
-    table.add_column("Run ID", style="cyan", max_width=70)
-    table.add_column("CAGR", justify="right")
-    table.add_column("Sharpe", justify="right")
-    table.add_column("Max DD", justify="right")
-    for run in removed:
-        table.add_row(
-            run["run_id"],
-            f"{run.get('cagr_pct') or 0:+.1f}%",
-            f"{run.get('sharpe') or 0:.3f}",
-            f"{run.get('max_drawdown_pct') or 0:.1f}%",
-        )
-    console.print(table)
-    if not yes:
-        console.print("[dim]Dry run only. Re-run with --yes to delete these folders.[/dim]")
-
-
-@app.command("organize-runs")
-def organize_runs_cmd(
-    yes: bool = typer.Option(False, "--yes", help="Actually move legacy root runs"),
-) -> None:
-    """Preview or move legacy root runs into runs/portfolio and runs/trading."""
-    from quantlab.portfolio_lab.run_manager import organize_runs
-
-    moves = organize_runs(dry_run=not yes)
-    action = "Would move" if not yes else "Moved"
-    if not moves:
-        console.print("[green]No legacy root runs need organizing.[/green]")
-        return
-
-    table = Table(title=f"{action} {len(moves)} legacy runs", header_style="bold cyan")
-    table.add_column("Run ID", style="cyan", max_width=52)
-    table.add_column("Type")
-    table.add_column("Target", max_width=72)
-    for move in moves:
-        table.add_row(move["run_id"], move["lab_type"], move["target"])
-    console.print(table)
-    if not yes:
-        console.print("[dim]Dry run only. Re-run with --yes to move these folders.[/dim]")
+    run_path = resolve_run_path(run)
+    report_path = run_path / "report.html"
+    if not report_path.exists():
+        console.print(f"[red]Report missing for portfolio run:[/red] {run_path}")
+        raise typer.Exit(1)
+    console.print(f"[dim]Report:[/dim] [cyan]{report_path}[/cyan]")
+    console.print(f"[dim]Open with:[/dim]  open {report_path}")
+    if open_report:
+        webbrowser.open(report_path.resolve().as_uri())

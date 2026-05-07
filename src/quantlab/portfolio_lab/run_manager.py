@@ -76,6 +76,17 @@ def resolve_run_path(run_id: str, runs_dir: Path | None = None) -> Path:
     for candidate in candidates:
         if candidate.exists() and candidate.is_dir() and is_portfolio_run_dir(candidate):
             return candidate
+    matches = (
+        sorted(portfolio_runs_dir(base).glob(f"*{run_id}*"))
+        if portfolio_runs_dir(base).exists()
+        else []
+    )
+    matches += sorted(base.glob(f"*{run_id}*")) if base.exists() else []
+    matches = [m for m in matches if m.is_dir() and is_portfolio_run_dir(m)]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        raise FileNotFoundError(f"Multiple portfolio runs match '{run_id}': {[m.name for m in matches]}")
     raise FileNotFoundError(f"Portfolio run not found: {run_id}")
 
 
@@ -174,13 +185,26 @@ def list_runs(runs_dir: Path | None = None) -> list[dict]:
                 continue
             try:
                 m = json.loads(metrics_path.read_text(encoding="utf-8"))
+                metadata_path = d / "metadata.json"
+                metadata = (
+                    json.loads(metadata_path.read_text(encoding="utf-8"))
+                    if metadata_path.exists()
+                    else {}
+                )
+                config = metadata.get("config", {})
+                model_info = metadata.get("model", {})
                 runs.append({
                     "run_id": d.name,
                     "path": str(d),
+                    "name": config.get("name", ""),
+                    "model": model_info.get("name", ""),
+                    "symbols": ",".join(config.get("symbols", [])),
+                    "benchmark": config.get("benchmark", ""),
                     "cagr_pct": m.get("cagr_pct"),
                     "sharpe": m.get("sharpe"),
                     "max_drawdown_pct": m.get("max_drawdown_pct"),
                     "total_return_pct": m.get("total_return_pct"),
+                    "has_report": (d / "report.html").exists(),
                 })
             except Exception:
                 pass

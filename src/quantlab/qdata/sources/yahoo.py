@@ -52,13 +52,19 @@ class YahooDataSource(BaseDataSource):
         frames = []
         for sym in symbols:
             try:
-                df_sym = self._extract_symbol(raw, sym, len(symbols))
+                df_sym = self._extract_symbol(raw, sym)
                 if df_sym is None or df_sym.empty:
                     logger.warning(f"[Yahoo] Empty data for {sym}")
                     continue
 
                 df_sym = df_sym.dropna(how="all")
                 if df_sym.empty:
+                    continue
+                if "Adj Close" not in df_sym.columns and "Close" in df_sym.columns:
+                    df_sym["Adj Close"] = df_sym["Close"]
+                missing_cols = [c for c in ["Open", "High", "Low", "Close", "Adj Close", "Volume"] if c not in df_sym.columns]
+                if missing_cols:
+                    logger.warning(f"[Yahoo] Missing columns for {sym}: {missing_cols}")
                     continue
 
                 # Convert DatetimeIndex to tz-naive Python datetimes
@@ -149,9 +155,16 @@ class YahooDataSource(BaseDataSource):
         frames = []
         for sym in symbols:
             try:
-                df_sym = raw if len(symbols) == 1 else raw[sym]
+                df_sym = self._extract_symbol(raw, sym)
+                if df_sym is None or df_sym.empty:
+                    logger.warning(f"[Yahoo] Empty intraday data for {sym}")
+                    continue
                 df_sym = df_sym.dropna(how="all")
                 if df_sym.empty:
+                    continue
+                missing_cols = [c for c in ["Open", "High", "Low", "Close", "Volume"] if c not in df_sym.columns]
+                if missing_cols:
+                    logger.warning(f"[Yahoo] Missing intraday columns for {sym}: {missing_cols}")
                     continue
 
                 pl_df = pl.DataFrame(
@@ -213,38 +226,42 @@ class YahooDataSource(BaseDataSource):
         return pl.DataFrame(rows)
 
     @staticmethod
-    def _extract_symbol(raw: "pd.DataFrame", sym: str, n_symbols: int) -> "pd.DataFrame | None":
+    def _extract_symbol(raw: "pd.DataFrame", sym: str) -> "pd.DataFrame | None":
         """
         Extract a single symbol's OHLCV data from yfinance download output.
 
         yfinance v0.2+ multi-ticker format: columns are MultiIndex (Price, Ticker)
         e.g. ('Open', 'SPY'), ('Close', 'SPY'), ...
 
+        group_by='ticker' may also return MultiIndex columns for a single ticker,
+        usually (Ticker, Price). Normalize both layouts to flat OHLCV columns.
+
         Single-ticker format: flat columns ['Open', 'High', 'Low', 'Close', 'Adj Close', 'Volume']
         """
         import pandas as pd
 
-        if n_symbols == 1:
-            return raw
-
         cols = raw.columns
-        # New yfinance format: MultiIndex with (Price, Ticker) ordering
-        if isinstance(cols, pd.MultiIndex):
-            level_0 = cols.get_level_values(0).tolist()
-            level_1 = cols.get_level_values(1).tolist()
-
-            # Check if tickers are in level 1 (new format: Price x Ticker)
-            if sym in level_1:
-                df_sym = raw.xs(sym, axis=1, level=1)
-                return df_sym
-            # Or level 0 (old format: Ticker x Price)
-            elif sym in level_0:
-                return raw[sym]
-            else:
-                return None
-        else:
-            # Flat columns — single ticker
+        if not isinstance(cols, pd.MultiIndex):
             return raw
+
+        sym_upper = sym.upper()
+        for level in range(cols.nlevels):
+            values = list(cols.get_level_values(level))
+            value_map = {str(value).upper(): value for value in values}
+            if sym_upper in value_map:
+                return raw.xs(value_map[sym_upper], axis=1, level=level, drop_level=True)
+
+        price_fields = {"OPEN", "HIGH", "LOW", "CLOSE", "ADJ CLOSE", "VOLUME"}
+        for level in range(cols.nlevels):
+            values = {str(value).upper() for value in cols.get_level_values(level)}
+            if values & price_fields:
+                levels_to_drop = [idx for idx in range(cols.nlevels) if idx != level]
+                if all(len(set(cols.get_level_values(idx))) == 1 for idx in levels_to_drop):
+                    df = raw.copy()
+                    df.columns = cols.get_level_values(level)
+                    return df
+
+        return None
 
     @staticmethod
     def _bar_schema() -> dict:
