@@ -391,6 +391,7 @@ def compare_cmd(
         console.print("[yellow]No alpha runs found.[/yellow]")
         return
     table = Table(title="Saved Alpha Runs", header_style="bold cyan")
+    table.add_column("Short ID", style="cyan", no_wrap=True)
     table.add_column("Run ID", style="cyan", max_width=24)
     table.add_column("Universe", max_width=12)
     table.add_column("Method", max_width=18, no_wrap=True)
@@ -402,6 +403,7 @@ def compare_cmd(
     table.add_column("Passed", justify="center")
     for run in runs:
         table.add_row(
+            str(run.get("short_id", "")),
             str(run["run_id"]),
             str(run.get("universe") or "n/a"),
             str(run.get("method") or "n/a"),
@@ -462,6 +464,30 @@ def inspect_cmd(
         )
     else:
         raise typer.BadParameter("--view must be weights, scores, or bucket")
+
+
+@app.command("report")
+def report_cmd(
+    run: str = typer.Option(
+        ...,
+        "--run",
+        help="Alpha run id, short id, partial id, or run directory",
+    ),
+    open_report: bool = typer.Option(False, "--open", help="Open the HTML report in a browser"),
+) -> None:
+    """Show the report path for a saved alpha run."""
+    import webbrowser
+
+    run_path = resolve_alpha_run(run)
+    report_path = run_path / "report.html"
+    if not report_path.exists():
+        console.print(f"[red]Report missing for alpha run:[/red] {run_path}")
+        console.print("[dim]Re-run the alpha experiment without --no-report to generate it.[/dim]")
+        raise typer.Exit(1)
+    console.print(f"[dim]Report:[/dim] [cyan]{report_path}[/cyan]")
+    console.print(f"[dim]Open with:[/dim]  open {report_path}")
+    if open_report:
+        webbrowser.open(report_path.resolve().as_uri())
 
 
 @app.command("promote")

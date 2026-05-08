@@ -575,6 +575,7 @@ def list_runs_cmd(
         return
 
     table = Table(title="Saved Portfolio Runs", show_lines=False, header_style="bold cyan")
+    table.add_column("Short ID", style="cyan", no_wrap=True)
     table.add_column("Run ID", style="cyan", max_width=50)
     table.add_column("Model")
     table.add_column("Symbols", max_width=28)
@@ -588,6 +589,7 @@ def list_runs_cmd(
         sharpe = r.get("sharpe") or 0
         mdd = r.get("max_drawdown_pct") or 0
         table.add_row(
+            str(r.get("short_id", "")),
             r["run_id"][:50],
             str(r.get("model", "")),
             str(r.get("symbols", "")),

@@ -297,6 +297,7 @@ def runs_cmd(
         return
 
     table = Table(title="Saved Trading Runs", header_style="bold cyan")
+    table.add_column("Short ID", style="cyan", no_wrap=True)
     table.add_column("Run ID", style="cyan", max_width=50)
     table.add_column("Strategy")
     table.add_column("Symbols", max_width=28)
@@ -306,6 +307,7 @@ def runs_cmd(
     table.add_column("Report", justify="center")
     for run in runs:
         table.add_row(
+            str(run.get("short_id", "")),
             run["run_id"],
             str(run.get("strategy", "")),
             str(run.get("symbols", "")),

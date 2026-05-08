@@ -1,0 +1,18 @@
+name: custom_universe
+description: "Replace with a concise description of the research universe"
+symbols:
+  - SPY
+  - QQQ
+  - BND
+benchmark: SPY
+start_date: "2010-01-01"
+end_date: null
+source: yahoo
+asset_classes:
+  SPY: us_equity_broad
+  QQQ: us_equity_growth
+  BND: us_bond_aggregate
+max_weight:
+  SPY: 0.70
+  QQQ: 0.50
+  BND: 0.60

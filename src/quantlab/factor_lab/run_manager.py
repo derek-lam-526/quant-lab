@@ -14,6 +14,7 @@ from quantlab.factor_lab.alphalens_bridge import build_alphalens_factor_data
 from quantlab.factor_lab.constituents import build_factor_constituents
 from quantlab.factor_lab.optimizer import FactorOptimizationResult
 from quantlab.factor_lab.schemas import FactorResearchResult
+from quantlab.run_ids import iter_run_dirs, resolve_run_reference, short_run_id, with_short_id
 from quantlab.settings import settings
 
 
@@ -29,6 +30,17 @@ def factor_runs_dir(base: Path | None = None) -> Path:
     return (base or settings.runs_dir) / "factor"
 
 
+def is_factor_run_dir(path: Path) -> bool:
+    metadata_path = path / "metadata.json"
+    if not path.is_dir() or not metadata_path.exists():
+        return False
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        return "factors" in metadata and "horizons" in metadata
+    except Exception:
+        return False
+
+
 def save_factor_research(result: FactorResearchResult, run_dir: Path | None = None) -> Path:
     """Persist factor research artifacts under runs/factor."""
 
@@ -38,6 +50,7 @@ def save_factor_research(result: FactorResearchResult, run_dir: Path | None = No
 
     metadata = {
         "run_id": result.run_id,
+        "short_id": short_run_id("factor", result.run_id),
         "universe": result.universe,
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "factors": [p.spec.name for p in result.panels.values()],
@@ -154,19 +167,14 @@ def save_factor_optimization(
 def resolve_factor_run(run_id: str, run_dir: Path | None = None) -> Path:
     """Resolve a factor run id or path."""
 
-    candidate = Path(run_id)
-    if candidate.exists():
-        return candidate
     base = factor_runs_dir(run_dir)
-    direct = base / run_id
-    if direct.exists():
-        return direct
-    matches = sorted(base.glob(f"*{run_id}*")) if base.exists() else []
-    if len(matches) == 1:
-        return matches[0]
-    if not matches:
-        raise FileNotFoundError(f"No factor run found for '{run_id}'")
-    raise FileNotFoundError(f"Multiple factor runs match '{run_id}': {[m.name for m in matches]}")
+    return resolve_run_reference(
+        run_id,
+        lab="factor",
+        search_dirs=[base],
+        is_run_dir=is_factor_run_dir,
+        label="Factor run",
+    )
 
 
 def list_factor_runs(run_dir: Path | None = None) -> list[dict[str, Any]]:
@@ -175,23 +183,26 @@ def list_factor_runs(run_dir: Path | None = None) -> list[dict[str, Any]]:
     if not base.exists():
         return []
     runs = []
-    for path in sorted(base.iterdir(), reverse=True):
-        if not path.is_dir():
-            continue
+    for path in iter_run_dirs([base], is_factor_run_dir):
         metadata_path = path / "metadata.json"
         if not metadata_path.exists():
             continue
         try:
             metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-            runs.append({
-                "run_id": path.name,
-                "path": str(path),
-                "universe": metadata.get("universe", ""),
-                "created_at": metadata.get("created_at", ""),
-                "factors": ",".join(metadata.get("factors", [])),
-                "horizons": ",".join(str(h) for h in metadata.get("horizons", [])),
-                "has_report": (path / "report.html").exists(),
-            })
+            runs.append(
+                with_short_id(
+                    {
+                        "run_id": path.name,
+                        "path": str(path),
+                        "universe": metadata.get("universe", ""),
+                        "created_at": metadata.get("created_at", ""),
+                        "factors": ",".join(metadata.get("factors", [])),
+                        "horizons": ",".join(str(h) for h in metadata.get("horizons", [])),
+                        "has_report": (path / "report.html").exists(),
+                    },
+                    "factor",
+                )
+            )
         except Exception:
             pass
     return runs

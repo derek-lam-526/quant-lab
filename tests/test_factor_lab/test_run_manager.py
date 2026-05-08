@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from quantlab.factor_lab.run_manager import list_factor_runs, resolve_factor_run
+from quantlab.run_ids import short_run_id
 
 
 def test_list_factor_runs_exposes_report_metadata(tmp_path: Path) -> None:
@@ -30,5 +31,6 @@ def test_list_factor_runs_exposes_report_metadata(tmp_path: Path) -> None:
         "factors": "momentum,low_vol",
         "horizons": "21,63",
         "has_report": True,
+        "short_id": short_run_id("factor", run_path.name),
     }]
     assert resolve_factor_run("factor_research", tmp_path) == run_path

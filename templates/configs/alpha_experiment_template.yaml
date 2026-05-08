@@ -1,0 +1,76 @@
+name: custom_alpha_experiment
+hypothesis: "State the research hypothesis before running the experiment."
+universe: core_etfs
+benchmark: SPY
+symbols: []
+data_layer: bronze
+
+date_range:
+  start: "2015-01-01"
+  end: null
+
+holdout_range:
+  start: "2022-01-01"
+  end: null
+
+factors:
+  - momentum
+  - low_vol
+  - trend
+
+factor_grid:
+  momentum:
+    lookback: [63, 126, 252]
+  low_vol:
+    lookback: [21, 63, 126]
+  trend:
+    fast: [20, 50]
+    slow: [100, 200]
+
+preprocessing:
+  winsorize_pct: 0.01
+  zscore_method: standard
+
+horizons: [21, 63, 126]
+
+bucket_policy:
+  method: long_only_top_k
+  top_k: 5
+  top_quantile: 0.30
+  min_assets: 2
+  max_weight: 0.40
+  asset_class_caps: {}
+  turnover_cap: null
+  rebalance_frequency: monthly
+  cost_bps: 5.0
+  tie_method: symbol
+
+portfolio_policy:
+  max_turnover: 0.35
+  min_cash: 0.00
+  max_cash: 0.15
+  asset_class_caps: {}
+
+backtest:
+  capital: 100000.0
+  rebalance: monthly
+  slippage_bps: 5.0
+  lookback: 120
+  execution_lag: 1
+
+walk_forward:
+  train_window: 756
+  test_window: 252
+
+risk:
+  enabled: false
+  method: stationary_bootstrap
+  sims: 250
+  seed: 42
+
+approval_gates:
+  min_sharpe: 0.0
+  max_drawdown_pct: -50.0
+  max_turnover_pct: 500.0
+  max_average_turnover_pct: 150.0
+  require_holdout: true

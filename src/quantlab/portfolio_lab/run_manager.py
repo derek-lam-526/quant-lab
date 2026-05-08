@@ -11,6 +11,7 @@ from pathlib import Path
 import polars as pl
 
 from quantlab.portfolio_lab.backtest import BacktestResult
+from quantlab.run_ids import iter_run_dirs, resolve_run_reference, short_run_id, with_short_id
 from quantlab.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -66,28 +67,14 @@ def _unique_target(path: Path) -> Path:
 
 def resolve_run_path(run_id: str, runs_dir: Path | None = None) -> Path:
     """Resolve a portfolio run from an absolute path, new layout, or legacy root layout."""
-    direct = Path(run_id)
     base = runs_dir or settings.runs_dir
-    candidates = [
-        direct,
-        portfolio_runs_dir(base) / run_id,
-        base / run_id,
-    ]
-    for candidate in candidates:
-        if candidate.exists() and candidate.is_dir() and is_portfolio_run_dir(candidate):
-            return candidate
-    matches = (
-        sorted(portfolio_runs_dir(base).glob(f"*{run_id}*"))
-        if portfolio_runs_dir(base).exists()
-        else []
+    return resolve_run_reference(
+        run_id,
+        lab="portfolio",
+        search_dirs=[portfolio_runs_dir(base), base],
+        is_run_dir=is_portfolio_run_dir,
+        label="Portfolio run",
     )
-    matches += sorted(base.glob(f"*{run_id}*")) if base.exists() else []
-    matches = [m for m in matches if m.is_dir() and is_portfolio_run_dir(m)]
-    if len(matches) == 1:
-        return matches[0]
-    if len(matches) > 1:
-        raise FileNotFoundError(f"Multiple portfolio runs match '{run_id}': {[m.name for m in matches]}")
-    raise FileNotFoundError(f"Portfolio run not found: {run_id}")
 
 
 def save_run(result: BacktestResult, run_dir: Path | None = None) -> Path:
@@ -110,6 +97,7 @@ def save_run(result: BacktestResult, run_dir: Path | None = None) -> Path:
 
     metadata = {
         "run_id": out.name,
+        "short_id": short_run_id("portfolio", out.name),
         "run_type": "portfolio",
         "config": result.config.__dict__,
         "model": {
@@ -171,47 +159,40 @@ def list_runs(runs_dir: Path | None = None) -> list[dict]:
         return []
 
     runs = []
-    scan_dirs = [portfolio_runs_dir(base), base]
-
-    seen: set[Path] = set()
-    for scan_dir in scan_dirs:
-        if not scan_dir.exists():
+    for d in iter_run_dirs([portfolio_runs_dir(base), base], is_portfolio_run_dir):
+        metrics_path = d / "metrics.json"
+        if not metrics_path.exists():
             continue
-        for d in sorted(scan_dir.iterdir(), reverse=True):
-            resolved = d.resolve()
-            if resolved in seen or not d.is_dir():
-                continue
-            seen.add(resolved)
-            if not is_portfolio_run_dir(d):
-                continue
-            metrics_path = d / "metrics.json"
-            if not metrics_path.exists():
-                continue
-            try:
-                m = json.loads(metrics_path.read_text(encoding="utf-8"))
-                metadata_path = d / "metadata.json"
-                metadata = (
-                    json.loads(metadata_path.read_text(encoding="utf-8"))
-                    if metadata_path.exists()
-                    else {}
+        try:
+            m = json.loads(metrics_path.read_text(encoding="utf-8"))
+            metadata_path = d / "metadata.json"
+            metadata = (
+                json.loads(metadata_path.read_text(encoding="utf-8"))
+                if metadata_path.exists()
+                else {}
+            )
+            config = metadata.get("config", {})
+            model_info = metadata.get("model", {})
+            runs.append(
+                with_short_id(
+                    {
+                        "run_id": d.name,
+                        "path": str(d),
+                        "name": config.get("name", ""),
+                        "model": model_info.get("name", ""),
+                        "symbols": ",".join(config.get("symbols", [])),
+                        "benchmark": config.get("benchmark", ""),
+                        "cagr_pct": m.get("cagr_pct"),
+                        "sharpe": m.get("sharpe"),
+                        "max_drawdown_pct": m.get("max_drawdown_pct"),
+                        "total_return_pct": m.get("total_return_pct"),
+                        "has_report": (d / "report.html").exists(),
+                    },
+                    "portfolio",
                 )
-                config = metadata.get("config", {})
-                model_info = metadata.get("model", {})
-                runs.append({
-                    "run_id": d.name,
-                    "path": str(d),
-                    "name": config.get("name", ""),
-                    "model": model_info.get("name", ""),
-                    "symbols": ",".join(config.get("symbols", [])),
-                    "benchmark": config.get("benchmark", ""),
-                    "cagr_pct": m.get("cagr_pct"),
-                    "sharpe": m.get("sharpe"),
-                    "max_drawdown_pct": m.get("max_drawdown_pct"),
-                    "total_return_pct": m.get("total_return_pct"),
-                    "has_report": (d / "report.html").exists(),
-                })
-            except Exception:
-                pass
+            )
+        except Exception:
+            pass
     return runs
 
 

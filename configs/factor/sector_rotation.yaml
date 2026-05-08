@@ -1,0 +1,20 @@
+factor:
+  universe: sector_etfs
+  factors:
+    - momentum
+    - low_vol
+    - trend
+  horizons: [21, 63, 126]
+  lookback: 252
+  quantiles: 5
+
+  preprocessing:
+    winsorize_pct: 0.01
+    zscore_method: standard
+
+  cost_bps: 5.0
+  optimize: true
+  objective: robust
+  walk_forward: "756:252"
+  layer: bronze
+  report: true

@@ -13,6 +13,7 @@ import numpy as np
 import polars as pl
 
 from quantlab.portfolio_lab.metrics import compute_summary
+from quantlab.run_ids import short_run_id
 from quantlab.settings import settings
 from quantlab.trading_lab.strategies.base import TradingStrategy
 
@@ -595,7 +596,15 @@ def _save_result(result: TradingBacktestResult, run_dir: Path) -> Path:
     result.run_dir = run_dir
 
     (run_dir / "config.json").write_text(
-        json.dumps({**asdict(result.config), "generated_at": datetime.now().isoformat()}, indent=2, default=str),
+        json.dumps(
+            {
+                **asdict(result.config),
+                "short_id": short_run_id("trading", run_dir.name),
+                "generated_at": datetime.now().isoformat(),
+            },
+            indent=2,
+            default=str,
+        ),
         encoding="utf-8",
     )
     metrics_clean = {k: v for k, v in result.metrics.items() if k != "benchmark"}
