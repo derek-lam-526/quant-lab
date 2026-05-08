@@ -1,7 +1,11 @@
 from __future__ import annotations
+
 import logging
+
 import numpy as np
 import polars as pl
+
+from quantlab.portfolio_lab.covariance import clean_returns, estimate_covariance
 from quantlab.portfolio_lab.models.base import AllocationModel
 
 logger = logging.getLogger(__name__)
@@ -13,8 +17,17 @@ class RiskParityModel(AllocationModel):
     Solved via scipy optimisation.
     """
 
-    def __init__(self, lookback: int = 120) -> None:
+    def __init__(
+        self,
+        lookback: int = 120,
+        covariance_method: str = "shrinkage",
+        shrinkage: float = 0.10,
+        ewma_lambda: float = 0.94,
+    ) -> None:
         self.lookback = lookback
+        self.covariance_method = covariance_method
+        self.shrinkage = shrinkage
+        self.ewma_lambda = ewma_lambda
 
     @property
     def name(self) -> str:
@@ -26,19 +39,35 @@ class RiskParityModel(AllocationModel):
         returns, cols = self._returns(prices)
         r = returns[-self.lookback:] if len(returns) >= self.lookback else returns
         n = len(cols)
-        Sigma = np.cov(r.T)
+        if n == 0:
+            return {}
+        if n == 1:
+            return {cols[0]: 1.0}
+        r = clean_returns(r)
+        if len(r) < 2:
+            return dict.fromkeys(cols, 1.0 / n)
+        sigma = estimate_covariance(
+            r,
+            method=self.covariance_method,
+            shrinkage=self.shrinkage,
+            ewma_lambda=self.ewma_lambda,
+        )
 
         def _portfolio_vol(w: np.ndarray) -> float:
-            return float(np.sqrt(w @ Sigma @ w))
+            return float(np.sqrt(w @ sigma @ w))
 
         def _risk_contributions(w: np.ndarray) -> np.ndarray:
             pv = _portfolio_vol(w)
-            mrc = Sigma @ w / pv  # marginal risk contributions
+            if pv <= 1e-12:
+                return np.zeros_like(w)
+            mrc = sigma @ w / pv  # marginal risk contributions
             return w * mrc        # total risk contributions
 
         def _erc_objective(w: np.ndarray) -> float:
             rc = _risk_contributions(w)
             target = np.ones(n) / n  # equal risk
+            if np.sum(rc) <= 1e-12:
+                return 1.0
             return float(np.sum((rc / rc.sum() - target) ** 2))
 
         w0 = np.ones(n) / n

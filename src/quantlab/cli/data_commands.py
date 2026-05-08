@@ -3,24 +3,27 @@
 from __future__ import annotations
 
 import logging
-from datetime import date
-from pathlib import Path
-from typing import Optional
+from datetime import datetime
 
+import polars as pl
 import typer
 from rich.console import Console
 from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.table import Table
 
+from quantlab.qdata.query import DataQuery
 from quantlab.qdata.schemas import DataSource, Timeframe
 from quantlab.qdata.sources.alpaca import AlpacaDataSource
 from quantlab.qdata.sources.yahoo import YahooDataSource
 from quantlab.qdata.storage import DataStore
-from quantlab.qdata.query import DataQuery
 from quantlab.qdata.transforms import compute_returns, compute_sma
-from quantlab.qdata.universe import load_universe, list_universes
-from quantlab.qdata.validation import validate_bars, compute_coverage, print_coverage_table
+from quantlab.qdata.universe import list_universes, load_universe
+from quantlab.qdata.validation import (
+    compute_coverage,
+    print_coverage_table,
+    validate_bars,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -28,24 +31,134 @@ app = typer.Typer(rich_markup_mode="rich", no_args_is_help=True)
 console = Console()
 
 
+def _parse_symbols_csv(symbols: str) -> list[str]:
+    return [s.strip().upper() for s in symbols.split(",") if s.strip()]
+
+
+def _resolve_symbols_for_update(
+    *,
+    universe: str | None,
+    symbols: str | None,
+    all_universes: bool,
+) -> tuple[list[str], str, str | None]:
+    """Resolve update targets and a fallback start date when possible."""
+
+    if universe:
+        u = load_universe(universe)
+        return u.symbols, f"universe '{universe}'", u.start_date
+    if all_universes:
+        names = list_universes()
+        if not names:
+            raise typer.BadParameter("no universe configs found for --all-universes")
+        merged: list[str] = []
+        start_dates: list[str] = []
+        for name in names:
+            u = load_universe(name)
+            merged.extend(u.symbols)
+            start_dates.append(u.start_date)
+        deduped = list(dict.fromkeys(merged))
+        fallback = min(start_dates) if start_dates else None
+        return deduped, "all configured universes", fallback
+    if symbols:
+        return _parse_symbols_csv(symbols), "explicit symbol list", None
+    return [], "existing stored symbols", None
+
+
+def _group_update_starts(
+    existing: pl.DataFrame,
+    symbols: list[str],
+    *,
+    timeframe: Timeframe,
+    since: str | None,
+    fallback_start: str | None,
+) -> tuple[dict[str, list[str]], list[str]]:
+    """Group symbols by the start timestamp needed for an update request."""
+
+    if since:
+        return {since: symbols}, []
+
+    starts: dict[str, list[str]] = {}
+    missing: list[str] = []
+    existing_map: dict[str, datetime] = {}
+    if not existing.is_empty():
+        grouped = (
+            existing.group_by("symbol")
+            .agg(pl.col("timestamp").max().alias("last_timestamp"))
+            .to_dicts()
+        )
+        existing_map = {
+            str(row["symbol"]): row["last_timestamp"]
+            for row in grouped
+            if row.get("last_timestamp") is not None
+        }
+
+    for symbol in symbols:
+        if symbol in existing_map:
+            last_ts = existing_map[symbol]
+            start_key = (
+                last_ts.strftime("%Y-%m-%d")
+                if timeframe == Timeframe.DAY_1
+                else last_ts.isoformat()
+            )
+        elif fallback_start:
+            start_key = fallback_start
+            missing.append(symbol)
+        else:
+            raise typer.BadParameter(
+                f"symbol '{symbol}' has no stored history; provide --start or use --universe"
+            )
+        starts.setdefault(start_key, []).append(symbol)
+    return starts, missing
+
+
 @app.command("ingest")
 def ingest(
-    symbols: Optional[str] = typer.Option(None, "--symbols", "-s",
-        help="Comma-separated symbols, e.g. SPY,QQQ,BND. Use --universe instead to load from config."),
-    source: DataSource = typer.Option(DataSource.YAHOO, "--source",
-        help="Data source: yahoo or alpaca"),
-    timeframe: Timeframe = typer.Option(Timeframe.DAY_1, "--timeframe", "-tf",
-        help="Bar timeframe (e.g. 1d, 15m, 1h)"),
-    start: str = typer.Option("2010-01-01", "--start",
-        help="Start date (YYYY-MM-DD)"),
-    end: Optional[str] = typer.Option(None, "--end",
-        help="End date (YYYY-MM-DD), defaults to today"),
-    universe: Optional[str] = typer.Option(None, "--universe", "-u",
-        help="Load symbols from a universe config instead"),
-    skip_validation: bool = typer.Option(False, "--skip-validation",
-        help="Skip data quality checks"),
-    layer: str = typer.Option("bronze", "--layer",
-        help="Target lake layer: bronze or silver"),
+    symbols: str | None = typer.Option(
+        None,
+        "--symbols",
+        "-s",
+        help=(
+            "Comma-separated symbols, e.g. SPY,QQQ,BND. "
+            "Use --universe instead to load from config."
+        ),
+    ),
+    source: DataSource = typer.Option(
+        DataSource.YAHOO,
+        "--source",
+        help="Data source: yahoo or alpaca",
+    ),
+    timeframe: Timeframe = typer.Option(
+        Timeframe.DAY_1,
+        "--timeframe",
+        "-tf",
+        help="Bar timeframe (e.g. 1d, 15m, 1h)",
+    ),
+    start: str = typer.Option(
+        "2010-01-01",
+        "--start",
+        help="Start date (YYYY-MM-DD)",
+    ),
+    end: str | None = typer.Option(
+        None,
+        "--end",
+        help="End date (YYYY-MM-DD), defaults to today",
+    ),
+    universe: str | None = typer.Option(
+        None,
+        "--universe",
+        "-u",
+        help="Load symbols from a universe config instead",
+    ),
+    skip_validation: bool = typer.Option(
+        False,
+        "--skip-validation",
+        help="Skip data quality checks",
+    ),
+    layer: str = typer.Option(
+        "bronze",
+        "--layer",
+        help="Target lake layer: bronze or silver",
+    ),
 ) -> None:
     """
     Ingest market data into the local data lake.
@@ -68,7 +181,8 @@ def ingest(
     else:
         if not symbols:
             console.print(
-                "[red]Error:[/red] Provide either [bold]--symbols[/bold] or [bold]--universe[/bold].\n"
+                "[red]Error:[/red] Provide either [bold]--symbols[/bold] "
+                "or [bold]--universe[/bold].\n"
                 "  Example: quantlab data ingest --universe core_etfs\n"
                 "  Example: quantlab data ingest --symbols SPY,QQQ,BND"
             )
@@ -155,10 +269,208 @@ def ingest(
     print_coverage_table(reports)
 
 
+@app.command("update")
+def update_cmd(
+    symbols: str | None = typer.Option(
+        None,
+        "--symbols",
+        "-s",
+        help="Comma-separated symbols to refresh. If omitted, uses existing stored symbols.",
+    ),
+    source: DataSource = typer.Option(
+        DataSource.YAHOO,
+        "--source",
+        help="Data source: yahoo or alpaca",
+    ),
+    timeframe: Timeframe = typer.Option(
+        Timeframe.DAY_1,
+        "--timeframe",
+        "-tf",
+        help="Bar timeframe to refresh (e.g. 1d, 15m, 1h)",
+    ),
+    end: str | None = typer.Option(
+        None,
+        "--end",
+        help="End date (YYYY-MM-DD), defaults to today",
+    ),
+    universe: str | None = typer.Option(
+        None,
+        "--universe",
+        "-u",
+        help="Refresh symbols from a universe config",
+    ),
+    all_universes: bool = typer.Option(
+        False,
+        "--all-universes",
+        help="Refresh the union of every configured universe",
+    ),
+    start: str | None = typer.Option(
+        None,
+        "--start",
+        help=(
+            "Fallback start date for symbols with no stored history, "
+            "or override all starts with --since"
+        ),
+    ),
+    since: str | None = typer.Option(
+        None,
+        "--since",
+        help="Force a common refresh start timestamp for all symbols",
+    ),
+    skip_validation: bool = typer.Option(
+        False,
+        "--skip-validation",
+        help="Skip data quality checks",
+    ),
+    layer: str = typer.Option(
+        "bronze",
+        "--layer",
+        help="Target lake layer to read from and write to",
+    ),
+) -> None:
+    """Incrementally refresh stored market data from the latest available timestamp."""
+
+    if universe and symbols:
+        console.print("[red]Error:[/red] Use either --universe or --symbols for update, not both.")
+        raise typer.Exit(1)
+
+    resolved, target_label, fallback_start = _resolve_symbols_for_update(
+        universe=universe,
+        symbols=symbols,
+        all_universes=all_universes,
+    )
+    fallback_start = start or fallback_start
+
+    try:
+        if source == DataSource.YAHOO:
+            ds = YahooDataSource()
+        else:
+            ds = AlpacaDataSource()
+    except Exception as e:
+        console.print(f"[red]Failed to initialise data source:[/red] {e}")
+        raise typer.Exit(1)
+
+    store = DataStore()
+    existing = store.read_bars(
+        layer=layer,
+        dataset="bars",
+        symbols=resolved or None,
+        source=source.value,
+    )
+    if not existing.is_empty():
+        existing = existing.filter(pl.col("timeframe") == timeframe.value)
+
+    if not resolved:
+        if existing.is_empty():
+            console.print(
+                "[red]No stored symbols found to update.[/red]\n"
+                "[dim]Use --universe, --symbols, or ingest data first.[/dim]"
+            )
+            raise typer.Exit(1)
+        resolved = existing["symbol"].unique().to_list()
+
+    if not resolved:
+        console.print("[red]No symbols resolved for update.[/red]")
+        raise typer.Exit(1)
+
+    grouped_starts, missing_symbols = _group_update_starts(
+        existing,
+        resolved,
+        timeframe=timeframe,
+        since=since,
+        fallback_start=fallback_start,
+    )
+    batch_count = sum(len(batch) for batch in grouped_starts.values())
+    if batch_count == 0:
+        console.print("[yellow]Nothing to update.[/yellow]")
+        raise typer.Exit(0)
+
+    console.print(
+        Panel(
+            f"[bold cyan]Data Update[/bold cyan]\n"
+            f"Targets: [green]{len(resolved)}[/green] from [yellow]{target_label}[/yellow]\n"
+            f"Source: [yellow]{source.value}[/yellow]  |  "
+            f"Timeframe: [yellow]{timeframe.value}[/yellow]  |  "
+            f"Batches: [green]{len(grouped_starts)}[/green]  |  "
+            f"End: [yellow]{end or 'today'}[/yellow]",
+            border_style="cyan",
+        )
+    )
+    if missing_symbols:
+        console.print(
+            "[yellow]No stored history for:[/yellow] "
+            f"{', '.join(missing_symbols)}\n"
+            f"[dim]Using fallback start {fallback_start} for those symbols.[/dim]"
+        )
+
+    fetched_batches: list[pl.DataFrame] = []
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        TimeElapsedColumn(),
+        console=console,
+    ) as progress:
+        task = progress.add_task("Refreshing bars...", total=None)
+        for batch_start, batch_symbols in sorted(grouped_starts.items()):
+            progress.update(
+                task,
+                description=(
+                    f"Fetching {len(batch_symbols)} symbol(s) from {batch_start}..."
+                ),
+            )
+            if timeframe == Timeframe.DAY_1:
+                batch_df = ds.fetch_daily_bars(batch_symbols, batch_start, end)
+            else:
+                batch_df = ds.fetch_intraday_bars(
+                    batch_symbols,
+                    timeframe,
+                    batch_start,
+                    end,
+                )
+            if not batch_df.is_empty():
+                fetched_batches.append(batch_df)
+
+        if not fetched_batches:
+            console.print(
+                "[yellow]Data source returned no new data "
+                "for the requested update.[/yellow]"
+            )
+            raise typer.Exit(0)
+
+        df = pl.concat(fetched_batches, how="vertical")
+        progress.update(task, description=f"Fetched [green]{len(df):,}[/green] bars")
+
+        if not skip_validation:
+            progress.update(task, description="Validating data quality...")
+            df_clean, issues = validate_bars(df)
+            if issues:
+                console.print(f"[yellow]⚠  {len(issues)} data quality issue(s) found[/yellow]")
+                for issue in issues[:5]:
+                    icon = "🔴" if issue.severity == "error" else "🟡"
+                    console.print(f"  {icon} [{issue.symbol}] {issue.description}")
+                if len(issues) > 5:
+                    console.print(f"  ... and {len(issues) - 5} more")
+        else:
+            df_clean = df
+
+        if layer == "silver" and timeframe == Timeframe.DAY_1:
+            progress.update(task, description="Computing returns & SMAs...")
+            df_clean = compute_returns(df_clean)
+            df_clean = compute_sma(df_clean, windows=[20, 50, 200])
+
+        progress.update(task, description=f"Writing refreshed data to {layer}/bars...")
+        store.write_bars(df_clean, layer=layer, dataset="bars")
+        progress.update(task, description="Done ✓", completed=True)
+
+    console.print()
+    reports = compute_coverage(df_clean, source=source, timeframe=timeframe)
+    print_coverage_table(reports)
+
+
 @app.command("validate")
 def validate_cmd(
-    universe: Optional[str] = typer.Option(None, "--universe", "-u"),
-    symbols: Optional[str] = typer.Option(None, "--symbols", "-s"),
+    universe: str | None = typer.Option(None, "--universe", "-u"),
+    symbols: str | None = typer.Option(None, "--symbols", "-s"),
     layer: str = typer.Option("bronze", "--layer"),
 ) -> None:
     """Run data quality checks on stored bars."""
@@ -195,13 +507,12 @@ def validate_cmd(
 
 @app.command("coverage")
 def coverage(
-    universe: Optional[str] = typer.Option(None, "--universe", "-u"),
-    symbols: Optional[str] = typer.Option(None, "--symbols", "-s"),
+    universe: str | None = typer.Option(None, "--universe", "-u"),
+    symbols: str | None = typer.Option(None, "--symbols", "-s"),
     layer: str = typer.Option("bronze", "--layer"),
     timeframe: Timeframe = typer.Option(Timeframe.DAY_1, "--timeframe"),
 ) -> None:
     """Show data coverage summary for stored symbols."""
-    import polars as pl
 
     store = DataStore()
 
@@ -218,7 +529,8 @@ def coverage(
     if df.is_empty():
         console.print(
             f"[yellow]No data found in layer=[bold]{layer}[/bold].[/yellow]\n"
-            f"[dim]Run: quantlab data ingest --universe {universe or 'core_etfs'} --source yahoo[/dim]"
+            "[dim]Run: quantlab data ingest --universe "
+            f"{universe or 'core_etfs'} --source yahoo[/dim]"
         )
         return
 
@@ -266,8 +578,6 @@ def query_cmd(
         quantlab data query "SELECT symbol, COUNT(*) as bars FROM silver_bars GROUP BY symbol"
         quantlab data query "SELECT * FROM silver_bars WHERE symbol='SPY' LIMIT 5"
     """
-    import polars as pl
-
     dq = DataQuery()
     try:
         result = dq.query(sql)
@@ -319,4 +629,3 @@ def list_universes_cmd() -> None:
             table.add_row(name, "[red]parse error[/red]", "", "")
 
     console.print(table)
-

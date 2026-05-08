@@ -1,0 +1,67 @@
+name: sp500_large_cap_core
+description: "Curated S&P 500 mega-cap core for broad large-cap equity analysis"
+symbols:
+  - AAPL
+  - MSFT
+  - NVDA
+  - AMZN
+  - GOOGL
+  - GOOG
+  - META
+  - "BRK.B"
+  - JPM
+  - V
+  - UNH
+  - XOM
+  - COST
+  - PG
+  - AVGO
+  - MA
+  - HD
+  - LLY
+  - MRK
+  - ORCL
+  - ABBV
+  - KO
+  - WMT
+  - NFLX
+  - CRM
+  - ADBE
+  - BAC
+  - TMO
+  - PEP
+  - DIS
+benchmark: SPY
+start_date: "2010-01-01"
+source: yahoo
+asset_classes:
+  AAPL: us_equity_growth
+  MSFT: us_equity_growth
+  NVDA: us_equity_growth
+  AMZN: us_equity_growth
+  GOOGL: us_equity_growth
+  GOOG: us_equity_growth
+  META: us_equity_growth
+  "BRK.B": us_equity_value
+  JPM: us_equity_broad
+  V: us_equity_growth
+  UNH: us_equity_broad
+  XOM: us_equity_broad
+  COST: us_equity_broad
+  PG: us_equity_broad
+  AVGO: us_equity_growth
+  MA: us_equity_growth
+  HD: us_equity_broad
+  LLY: us_equity_broad
+  MRK: us_equity_broad
+  ORCL: us_equity_growth
+  ABBV: us_equity_broad
+  KO: us_equity_broad
+  WMT: us_equity_broad
+  NFLX: us_equity_growth
+  CRM: us_equity_growth
+  ADBE: us_equity_growth
+  BAC: us_equity_broad
+  TMO: us_equity_broad
+  PEP: us_equity_broad
+  DIS: us_equity_broad

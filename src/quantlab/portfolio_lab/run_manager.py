@@ -122,6 +122,8 @@ def save_run(result: BacktestResult, run_dir: Path | None = None) -> Path:
             "weights": "weights.parquet",
             "trades": "trades.parquet",
             "price_matrix": "price_matrix.parquet",
+            "rebalance_history": "rebalance_history.parquet",
+            "selection_history": "selection_history.parquet",
         },
     }
     (out / "metadata.json").write_text(
@@ -151,6 +153,8 @@ def save_run(result: BacktestResult, run_dir: Path | None = None) -> Path:
         "rolling_metrics.parquet": result.rolling_metrics,
         "regime_history.parquet": result.regime_history,
         "contribution.parquet": result.contribution,
+        "rebalance_history.parquet": result.rebalance_history,
+        "selection_history.parquet": result.selection_history,
     }
     for filename, df in optional_artifacts.items():
         if df is not None and not df.is_empty():
@@ -271,5 +275,7 @@ def load_run(run_id: str, runs_dir: Path | None = None) -> dict:
         result["weights"] = pl.read_parquet(run_path / "weights.parquet")
     if (run_path / "trades.parquet").exists():
         result["trades"] = pl.read_parquet(run_path / "trades.parquet")
+    if (run_path / "selection_history.parquet").exists():
+        result["selection_history"] = pl.read_parquet(run_path / "selection_history.parquet")
 
     return result

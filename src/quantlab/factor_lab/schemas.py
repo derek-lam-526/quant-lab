@@ -50,6 +50,7 @@ class FactorEvaluationResult:
     metrics: dict[str, float]
     ic_history: pl.DataFrame
     quantile_returns: pl.DataFrame
+    quantile_transition: pl.DataFrame = field(default_factory=pl.DataFrame)
     metadata: dict[str, Any] = field(default_factory=dict)
 
 

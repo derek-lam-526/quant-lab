@@ -6,9 +6,9 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
-import polars as pl
 import plotly.graph_objects as go
 import plotly.io as pio
+import polars as pl
 from jinja2 import Template
 from plotly.subplots import make_subplots
 
@@ -23,7 +23,6 @@ from quantlab.reports.html import (
     table_html,
     validate_report_inputs,
 )
-
 
 _TEMPLATE = """<!DOCTYPE html>
 <html lang="en">
@@ -116,6 +115,17 @@ _TEMPLATE = """<!DOCTYPE html>
     <h2>Allocation Drift</h2>
     <div class="table-scroll">{{ allocation_drift_table }}</div>
   </section>
+
+  <div class="grid two">
+    <section>
+      <h2>Selection Rationale</h2>
+      <div class="table-scroll">{{ selection_rationale_table }}</div>
+    </section>
+    <section>
+      <h2>Frequently Selected</h2>
+      <div class="table-scroll">{{ selection_persistence_table }}</div>
+    </section>
+  </div>
 
   <div class="grid two">
     <section>
@@ -463,6 +473,91 @@ def _allocation_drift_table(result: BacktestResult) -> str:
     ])
 
 
+def _selection_tables(result: BacktestResult) -> tuple[str, str]:
+    selection = result.selection_history
+    latest_columns = [
+        ("symbol", "Symbol"),
+        ("rank", "Rank"),
+        ("selected", "Selected"),
+        ("composite", "Composite"),
+        ("factor_scores", "Factor Scores"),
+        ("pre_policy", "Pre Policy"),
+        ("final", "Final"),
+        ("trade", "Trade"),
+        ("policy", "Policy"),
+    ]
+    if selection.is_empty():
+        empty = table_html([], latest_columns, empty="No constituent diagnostics saved")
+        return empty, empty
+
+    latest_ts = selection["timestamp"].max()
+    latest = selection.filter(pl.col("timestamp") == latest_ts).sort(
+        ["selected", "rank", "symbol"],
+        descending=[True, False, False],
+    )
+    score_cols = [
+        col
+        for col in latest.columns
+        if col.endswith("_score") and col != "composite_score"
+    ]
+    rows = []
+    for row in latest.head(40).to_dicts():
+        factor_scores = ", ".join(
+            f"{col.replace('_score', '')}:{format_num(row.get(col), 2)}"
+            for col in score_cols
+            if row.get(col) is not None
+        )
+        rows.append({
+            "symbol": row["symbol"],
+            "rank": "n/a" if row.get("rank") is None else int(row["rank"]),
+            "selected": "yes" if row.get("selected") else "no",
+            "composite": format_num(row.get("composite_score"), 3),
+            "factor_scores": factor_scores or "n/a",
+            "pre_policy": format_pct(float(row.get("pre_policy_weight", 0)) * 100, 1),
+            "final": format_pct(float(row.get("final_weight", 0)) * 100, 1),
+            "trade": (
+                f"{row.get('trade_direction', 'hold')} "
+                f"${float(row.get('trade_value', 0) or 0):,.0f}"
+            ),
+            "policy": row.get("policy_notes") or "",
+        })
+
+    persistent = (
+        selection
+        .group_by("symbol")
+        .agg([
+            pl.col("selected").mean().alias("selection_rate"),
+            pl.col("selected").sum().alias("selected_count"),
+            pl.col("final_weight").mean().alias("avg_final_weight"),
+            pl.col("composite_score").mean().alias("avg_composite_score"),
+            pl.col("rank").mean().alias("avg_rank"),
+        ])
+        .sort(["selected_count", "avg_final_weight"], descending=True)
+    )
+    persistent_rows = []
+    for row in persistent.head(40).to_dicts():
+        persistent_rows.append({
+            "symbol": row["symbol"],
+            "selected": f"{int(row['selected_count']):,}",
+            "rate": format_pct(float(row["selection_rate"]) * 100, 1),
+            "avg_weight": format_pct(float(row["avg_final_weight"]) * 100, 1),
+            "avg_rank": format_num(row.get("avg_rank"), 2),
+            "avg_score": format_num(row.get("avg_composite_score"), 3),
+        })
+
+    return (
+        table_html(rows, latest_columns, empty="No latest selection diagnostics"),
+        table_html(persistent_rows, [
+            ("symbol", "Symbol"),
+            ("selected", "Selected"),
+            ("rate", "Selection Rate"),
+            ("avg_weight", "Avg Final Weight"),
+            ("avg_rank", "Avg Rank"),
+            ("avg_score", "Avg Score"),
+        ], empty="No selection persistence diagnostics"),
+    )
+
+
 def _diversification_table(result: BacktestResult) -> str:
     m = result.metrics
     rows = [
@@ -479,6 +574,8 @@ def _rebalance_analysis_table(result: BacktestResult) -> str:
     m = result.metrics
     rows = [
         {"metric": "Rebalance Frequency", "value": result.config.rebalance_frequency},
+        {"metric": "Rebalance Day", "value": result.config.rebalance_day},
+        {"metric": "Execution Lag", "value": f"{result.config.execution_lag_bars} bars"},
         {"metric": "Scheduled Rebalance Count", "value": f"{len(result.rebalance_dates):,}"},
         {"metric": "Executed Rebalance Count", "value": f"{int(m.get('executed_rebalance_count', 0)):,}"},
         {"metric": "Average Rebalance Size", "value": format_pct(m.get("average_rebalance_size_pct"), 2)},
@@ -602,10 +699,16 @@ def _diagnostics_table(result: BacktestResult) -> str:
         {"field": "Model", "value": result.model_name},
         {"field": "Symbols", "value": ", ".join(result.config.symbols)},
         {"field": "Rebalance Frequency", "value": result.config.rebalance_frequency},
+        {"field": "Rebalance Day", "value": result.config.rebalance_day},
+        {"field": "Execution Lag", "value": f"{result.config.execution_lag_bars} bars"},
         {"field": "Allocation Lookback", "value": result.config.allocation_lookback},
         {"field": "Slippage", "value": f"{result.config.slippage_bps:.2f} bps"},
         {"field": "Commission", "value": f"{result.config.commission_pct:.4%}"},
         {"field": "Min Rebalance Drift", "value": f"{result.config.min_rebalance_drift:.2%}"},
+        {"field": "Cash Return Mode", "value": result.config.cash_return_mode},
+        {"field": "Allow Leverage", "value": str(result.config.allow_leverage)},
+        {"field": "Max Gross Exposure", "value": f"{result.config.max_gross_exposure:.2f}x"},
+        {"field": "Max Turnover", "value": "n/a" if result.config.max_turnover is None else f"{result.config.max_turnover:.2%}"},
         {"field": "Scheduled Rebalance Count", "value": f"{len(result.rebalance_dates):,}"},
         {"field": "Executed Rebalance Count", "value": f"{int(m.get('executed_rebalance_count', 0)):,}"},
         {"field": "Benchmark", "value": result.config.benchmark},
@@ -621,6 +724,7 @@ def generate_portfolio_report(result: BacktestResult, output_path: Path) -> Path
         "returns": result.returns,
         "weight_history": result.weight_history,
     })
+    selection_rationale_table, selection_persistence_table = _selection_tables(result)
     html = Template(_TEMPLATE).render(
         plotly_cdn=PLOTLY_CDN,
         title=result.config.name,
@@ -637,6 +741,8 @@ def generate_portfolio_report(result: BacktestResult, output_path: Path) -> Path
         allocation_chart=_allocation_chart(result),
         contribution_table=_contribution_table(result),
         allocation_drift_table=_allocation_drift_table(result),
+        selection_rationale_table=selection_rationale_table,
+        selection_persistence_table=selection_persistence_table,
         diversification_table=_diversification_table(result),
         rebalance_analysis_table=_rebalance_analysis_table(result),
         rebalance_table=_rebalance_table(result),

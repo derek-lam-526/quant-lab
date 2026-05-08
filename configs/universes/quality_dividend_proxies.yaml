@@ -1,0 +1,27 @@
+name: quality_dividend_proxies
+description: "ETF proxy basket for quality, dividend, and defensive factor research"
+symbols:
+  - SCHD
+  - VIG
+  - DGRO
+  - QUAL
+  - USMV
+  - VYM
+  - DVY
+  - HDV
+  - NOBL
+  - MTUM
+benchmark: SPY
+start_date: "2010-01-01"
+source: yahoo
+asset_classes:
+  SCHD: us_equity_broad
+  VIG: us_equity_broad
+  DGRO: us_equity_broad
+  QUAL: us_equity_broad
+  USMV: us_equity_broad
+  VYM: us_equity_broad
+  DVY: us_equity_broad
+  HDV: us_equity_broad
+  NOBL: us_equity_broad
+  MTUM: us_equity_growth

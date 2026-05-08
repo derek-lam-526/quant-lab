@@ -10,6 +10,8 @@ from typing import Any
 
 import polars as pl
 
+from quantlab.factor_lab.alphalens_bridge import build_alphalens_factor_data
+from quantlab.factor_lab.constituents import build_factor_constituents
 from quantlab.factor_lab.optimizer import FactorOptimizationResult
 from quantlab.factor_lab.schemas import FactorResearchResult
 from quantlab.settings import settings
@@ -68,10 +70,46 @@ def save_factor_research(result: FactorResearchResult, run_dir: Path | None = No
         slug = f"{ev.factor_name}_{ev.horizon}d"
         ev.ic_history.write_parquet(eval_dir / f"{slug}_ic.parquet")
         ev.quantile_returns.write_parquet(eval_dir / f"{slug}_quantiles.parquet")
+        if not ev.quantile_transition.is_empty():
+            ev.quantile_transition.write_parquet(eval_dir / f"{slug}_transition.parquet")
         row = {"factor": ev.factor_name, "horizon": ev.horizon, **ev.metrics}
         eval_rows.append(row)
     if eval_rows:
         pl.DataFrame(eval_rows).write_parquet(out / "evaluation_summary.parquet")
+    alphalens_dir = out / "alphalens"
+    alphalens_dir.mkdir(exist_ok=True)
+    for name, panel in result.panels.items():
+        quantiles = next(
+            (
+                int(ev.metadata.get("quantiles", 5))
+                for ev in result.evaluations
+                if ev.factor_name == name
+            ),
+            5,
+        )
+        factor_data = build_alphalens_factor_data(panel, result.forward_returns, quantiles=quantiles)
+        if not factor_data.empty:
+            pl.from_pandas(factor_data.reset_index()).write_parquet(
+                alphalens_dir / f"{name}_factor_data.parquet"
+            )
+    constituents_dir = out / "constituents"
+    constituents_dir.mkdir(exist_ok=True)
+    for name, panel in result.panels.items():
+        quantiles = next(
+            (
+                int(ev.metadata.get("quantiles", 5))
+                for ev in result.evaluations
+                if ev.factor_name == name
+            ),
+            5,
+        )
+        constituents = build_factor_constituents(
+            panel,
+            result.forward_returns,
+            quantiles=quantiles,
+        )
+        if not constituents.is_empty():
+            constituents.write_parquet(constituents_dir / f"{name}_constituents.parquet")
     if not result.factor_correlation.is_empty():
         result.factor_correlation.write_parquet(out / "factor_correlation.parquet")
     if result.weights:

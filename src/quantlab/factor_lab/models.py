@@ -17,6 +17,7 @@ from quantlab.factor_lab.library import (
     default_factor_specs,
 )
 from quantlab.factor_lab.run_manager import load_factor_weights
+from quantlab.factor_lab.schemas import FactorSpec
 from quantlab.portfolio_lab.allocations import AllocationModel
 
 logger = logging.getLogger(__name__)
@@ -38,6 +39,7 @@ class MultiFactorModel(AllocationModel):
         weighting: str = "top_k",
         max_weight: float | None = None,
         benchmark: str | None = None,
+        factor_specs: list[FactorSpec] | None = None,
     ) -> None:
         """
         factors: dict mapping factor name to its weight.
@@ -61,6 +63,8 @@ class MultiFactorModel(AllocationModel):
         self.weighting = weighting
         self.max_weight = max_weight
         self.benchmark = benchmark
+        self.factor_specs = factor_specs
+        self.last_selection_diagnostics: list[dict] = []
 
     @property
     def name(self) -> str:
@@ -69,16 +73,41 @@ class MultiFactorModel(AllocationModel):
 
     def fit(self, prices: pl.DataFrame) -> dict[str, float]:
         cols = self._price_cols(prices)
+        self.last_selection_diagnostics = []
         if len(prices) < self.lookback:
             # Fall back to equal weight if not enough data
-            return {c: 1.0 / len(cols) for c in cols}
+            weights = {c: 1.0 / len(cols) for c in cols}
+            self.last_selection_diagnostics = _selection_diagnostics(
+                symbols=cols,
+                factor_scores={},
+                composite_scores={},
+                weights=weights,
+                selected=set(cols),
+                weighting=self.weighting,
+            )
+            return weights
 
         active_names = [name for name, weight in self.factors.items() if float(weight) > 0]
         if not active_names:
-            return {c: 1.0 / len(cols) for c in cols}
+            weights = {c: 1.0 / len(cols) for c in cols}
+            self.last_selection_diagnostics = _selection_diagnostics(
+                symbols=cols,
+                factor_scores={},
+                composite_scores={},
+                weights=weights,
+                selected=set(cols),
+                weighting=self.weighting,
+            )
+            return weights
 
         try:
-            specs = default_factor_specs(active_names, lookback=self.lookback)
+            specs = (
+                [spec for spec in self.factor_specs if spec.name in active_names]
+                if self.factor_specs is not None
+                else default_factor_specs(active_names, lookback=self.lookback)
+            )
+            if not specs:
+                raise ValueError("no active factor specs resolved")
             panels = compute_factor_panels(prices, specs, benchmark=self.benchmark)
             composite_df = combine_factor_panels(panels, self.factors)
         except Exception as exc:
@@ -95,9 +124,19 @@ class MultiFactorModel(AllocationModel):
         valid_scores = {k: v for k, v in score_dict.items() if not np.isnan(v)}
         
         if not valid_scores:
-            return {c: 1.0 / len(cols) for c in cols}
+            weights = {c: 1.0 / len(cols) for c in cols}
+            self.last_selection_diagnostics = _selection_diagnostics(
+                symbols=cols,
+                factor_scores={},
+                composite_scores={},
+                weights=weights,
+                selected=set(cols),
+                weighting=self.weighting,
+            )
+            return weights
 
         sorted_assets = sorted(valid_scores.items(), key=lambda x: x[1], reverse=True)
+        selected: list[str] = []
         if self.weighting == "top_k":
             selected = [a[0] for a in sorted_assets[: max(1, min(self.top_k, len(sorted_assets)))]]
             weights = {c: (1.0 / len(selected) if c in selected else 0.0) for c in cols}
@@ -129,6 +168,22 @@ class MultiFactorModel(AllocationModel):
 
         if self.max_weight is not None:
             weights = _cap_and_renormalize(weights, self.max_weight)
+        factor_scores = {}
+        for name, factor_panel in panels.items():
+            latest = factor_panel.scores.select(cols).row(-1)
+            factor_scores[name] = {
+                cols[idx]: float(latest[idx])
+                for idx in range(len(cols))
+                if np.isfinite(latest[idx])
+            }
+        self.last_selection_diagnostics = _selection_diagnostics(
+            symbols=cols,
+            factor_scores=factor_scores,
+            composite_scores=score_dict,
+            weights=weights,
+            selected={symbol for symbol, weight in weights.items() if weight > 1e-12},
+            weighting=self.weighting,
+        )
         return weights
 
 
@@ -155,3 +210,35 @@ def _cap_and_renormalize(weights: dict[str, float], max_weight: float) -> dict[s
         arr[under] += excess * room / room.sum()
     arr = arr / arr.sum()
     return {k: float(v) for k, v in zip(keys, arr)}
+
+
+def _selection_diagnostics(
+    *,
+    symbols: list[str],
+    factor_scores: dict[str, dict[str, float]],
+    composite_scores: dict[str, float],
+    weights: dict[str, float],
+    selected: set[str],
+    weighting: str,
+) -> list[dict]:
+    valid = {
+        symbol: float(score)
+        for symbol, score in composite_scores.items()
+        if np.isfinite(score)
+    }
+    ranked = sorted(valid.items(), key=lambda item: item[1], reverse=True)
+    ranks = {symbol: idx for idx, (symbol, _) in enumerate(ranked, 1)}
+    rows = []
+    for symbol in symbols:
+        row = {
+            "symbol": symbol,
+            "composite_score": valid.get(symbol),
+            "rank": ranks.get(symbol),
+            "selected": symbol in selected,
+            "model_weight": float(weights.get(symbol, 0.0)),
+            "weighting": weighting,
+        }
+        for factor, scores in factor_scores.items():
+            row[f"{factor}_score"] = scores.get(symbol)
+        rows.append(row)
+    return rows

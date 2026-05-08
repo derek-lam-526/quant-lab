@@ -120,8 +120,14 @@ Universe definitions live in [configs/universes](configs/universes).
 | `core_etfs` | SPY, QQQ, BND, SGOV, GLD | Broad equity, bond, gold, and cash-proxy basket |
 | `sector_etfs` | XLP, XLF, XLK, XLE, XLV, XLU, XLI, XLY, XLB, XLRE | US sector rotation and factor research universe |
 | `defensive_basket` | SPY, XLP, XLV, GLD, BND, SGOV | Defensive and risk-off research basket |
+| `dji_constituents` | AAPL, AMGN, AMZN, AXP, BA, CAT, CRM, CSCO, CVX, DIS, GS, HD, HON, IBM, JNJ, JPM, KO, MCD, MMM, MRK, MSFT, NKE, NVDA, PG, SHW, TRV, UNH, V, VZ, WMT | Dow Jones Industrial Average constituent snapshot for blue-chip and cyclicals research |
+| `sp500_large_cap_core` | AAPL, MSFT, NVDA, AMZN, GOOGL, GOOG, META, BRK.B, JPM, V, UNH, XOM, COST, PG, AVGO, MA, HD, LLY, MRK, ORCL, ABBV, KO, WMT, NFLX, CRM, ADBE, BAC, TMO, PEP, DIS | Curated S&P 500 mega-cap core for broad large-cap equity analysis |
+| `qqq_growth_core` | AAPL, MSFT, NVDA, AMZN, META, GOOGL, GOOG, AVGO, COST, NFLX, ADBE, AMD, ORCL, QCOM, CSCO, INTC, ADP, AMAT, TXN, PANW, INTU, MELI, SNPS, NOW, LRCX, KLAC, ZS, MU, BKNG, ISRG | Curated Nasdaq-100 / QQQ growth core for innovation and momentum analysis |
+| `equal_weight_index_proxies` | SPY, RSP, QQQ, QQEW, DIA, IWM, MDY, VUG, VTV, SCHD, IWF, IWD | ETF proxy basket for equal-weight and broad index comparison research |
+| `size_factor_proxies` | IWM, IJR, IJT, MDY, IJH, VB, VO, SCHA, SCHM, VXF | ETF proxy basket for large-, mid-, and small-cap size analysis |
+| `quality_dividend_proxies` | SCHD, VIG, DGRO, QUAL, USMV, VYM, DVY, HDV, NOBL, MTUM | ETF proxy basket for quality, dividend, and defensive factor research |
 
-All three definitions specify a benchmark, start date, and Yahoo as the default source.
+All universes specify a benchmark, start date, and Yahoo as the default source.
 
 ## Research Modules
 

@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     def factor_runs_dir(self) -> Path:
         return self.runs_dir / "factor"
 
+    @property
+    def alpha_runs_dir(self) -> Path:
+        return self.runs_dir / "alpha"
+
     def ensure_dirs(self) -> None:
         """Create all data directories if they don't exist."""
         for path in [
@@ -68,6 +72,7 @@ class Settings(BaseSettings):
             self.portfolio_runs_dir,
             self.trading_runs_dir,
             self.factor_runs_dir,
+            self.alpha_runs_dir,
         ]:
             path.mkdir(parents=True, exist_ok=True)
 

@@ -1,0 +1,31 @@
+name: equal_weight_index_proxies
+description: "ETF proxy basket for equal-weight and broad index comparison research"
+symbols:
+  - SPY
+  - RSP
+  - QQQ
+  - QQEW
+  - DIA
+  - IWM
+  - MDY
+  - VUG
+  - VTV
+  - SCHD
+  - IWF
+  - IWD
+benchmark: SPY
+start_date: "2010-01-01"
+source: yahoo
+asset_classes:
+  SPY: us_equity_broad
+  RSP: us_equity_broad
+  QQQ: us_equity_growth
+  QQEW: us_equity_growth
+  DIA: us_equity_broad
+  IWM: us_equity_broad
+  MDY: us_equity_broad
+  VUG: us_equity_growth
+  VTV: us_equity_value
+  SCHD: us_equity_broad
+  IWF: us_equity_growth
+  IWD: us_equity_value

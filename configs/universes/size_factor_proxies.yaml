@@ -1,0 +1,27 @@
+name: size_factor_proxies
+description: "ETF proxy basket for large-, mid-, and small-cap size analysis"
+symbols:
+  - IWM
+  - IJR
+  - IJT
+  - MDY
+  - IJH
+  - VB
+  - VO
+  - SCHA
+  - SCHM
+  - VXF
+benchmark: SPY
+start_date: "2010-01-01"
+source: yahoo
+asset_classes:
+  IWM: us_equity_broad
+  IJR: us_equity_broad
+  IJT: us_equity_broad
+  MDY: us_equity_broad
+  IJH: us_equity_broad
+  VB: us_equity_broad
+  VO: us_equity_broad
+  SCHA: us_equity_broad
+  SCHM: us_equity_broad
+  VXF: us_equity_broad

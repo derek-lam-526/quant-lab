@@ -1,0 +1,67 @@
+name: dji_constituents
+description: "Dow Jones Industrial Average constituent snapshot for blue-chip, dividend, and cyclicals research"
+symbols:
+  - AAPL
+  - AMGN
+  - AMZN
+  - AXP
+  - BA
+  - CAT
+  - CRM
+  - CSCO
+  - CVX
+  - DIS
+  - GS
+  - HD
+  - HON
+  - IBM
+  - JNJ
+  - JPM
+  - KO
+  - MCD
+  - MMM
+  - MRK
+  - MSFT
+  - NKE
+  - NVDA
+  - PG
+  - SHW
+  - TRV
+  - UNH
+  - V
+  - VZ
+  - WMT
+benchmark: DIA
+start_date: "2010-01-01"
+source: yahoo
+asset_classes:
+  AAPL: us_equity_growth
+  AMGN: us_equity_broad
+  AMZN: us_equity_growth
+  AXP: us_equity_broad
+  BA: us_equity_broad
+  CAT: us_equity_broad
+  CRM: us_equity_growth
+  CSCO: us_equity_broad
+  CVX: us_equity_broad
+  DIS: us_equity_broad
+  GS: us_equity_broad
+  HD: us_equity_broad
+  HON: us_equity_broad
+  IBM: us_equity_value
+  JNJ: us_equity_broad
+  JPM: us_equity_broad
+  KO: us_equity_broad
+  MCD: us_equity_broad
+  MMM: us_equity_broad
+  MRK: us_equity_broad
+  MSFT: us_equity_growth
+  NKE: us_equity_broad
+  NVDA: us_equity_growth
+  PG: us_equity_broad
+  SHW: us_equity_broad
+  TRV: us_equity_broad
+  UNH: us_equity_broad
+  V: us_equity_growth
+  VZ: us_equity_broad
+  WMT: us_equity_broad

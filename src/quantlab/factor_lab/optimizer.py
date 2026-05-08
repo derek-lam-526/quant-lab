@@ -130,6 +130,8 @@ def optimize_factor_weights(
     train_window: int = 756,
     test_window: int = 252,
     objective: str = "robust",
+    quantiles: int = 5,
+    cost_bps: float = 0.0,
 ) -> FactorOptimizationResult:
     """Optimize non-negative factor weights using walk-forward validation."""
 
@@ -169,7 +171,13 @@ def optimize_factor_weights(
         train_prices = _filter_frame_by_index(prices, train_start, train_end)
         train_forward = compute_forward_returns(train_prices, horizons)
         train_evals = [
-            evaluate_factor(panel, train_forward.horizons[horizon], horizon=horizon)
+            evaluate_factor(
+                panel,
+                train_forward.horizons[horizon],
+                horizon=horizon,
+                quantiles=quantiles,
+                cost_bps=cost_bps,
+            )
             for panel in train_panels.values()
             for horizon in horizons
         ]
@@ -191,7 +199,14 @@ def optimize_factor_weights(
             test_prices = _filter_frame_by_index(prices, test_start, test_end)
             test_forward = compute_forward_returns(test_prices, horizons)
             primary_horizon = horizons[0]
-            composite_evals.append(evaluate_composite(test_panels, weights, test_forward, horizon=primary_horizon))
+            composite_evals.append(evaluate_composite(
+                test_panels,
+                weights,
+                test_forward,
+                horizon=primary_horizon,
+                quantiles=quantiles,
+                cost_bps=cost_bps,
+            ))
 
         ts = prices["timestamp"].to_list()
         fold_records.append({
@@ -214,17 +229,28 @@ def optimize_factor_weights(
     # Recompute full-sample diagnostics for the final weights.
     forward = compute_forward_returns(prices, horizons)
     full_evals = [
-        evaluate_factor(panel, forward.horizons[horizon], horizon=horizon)
+        evaluate_factor(
+            panel,
+            forward.horizons[horizon],
+            horizon=horizon,
+            quantiles=quantiles,
+            cost_bps=cost_bps,
+        )
         for panel in panels.values()
         for horizon in horizons
     ]
     final_scores, final_components = robust_factor_scores(full_evals, factor_correlation_matrix(panels))
-    composite_full = [evaluate_composite(panels, weights, forward, horizon=h) for h in horizons]
+    composite_full = [
+        evaluate_composite(panels, weights, forward, horizon=h, quantiles=quantiles, cost_bps=cost_bps)
+        for h in horizons
+    ]
     diagnostics = {
         "objective": objective,
         "train_window": train_window,
         "test_window": test_window,
         "horizons": horizons,
+        "quantiles": quantiles,
+        "cost_bps": cost_bps,
         "columns": price_columns(prices),
         "fold_count": len(folds),
     }

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from quantlab.factor_lab.alphalens_bridge import build_alphalens_factor_data
+from quantlab.factor_lab.constituents import build_factor_constituents
 from quantlab.factor_lab.library import (
     combine_factor_panels,
     compute_factor_panel,
@@ -27,6 +29,8 @@ __all__ = [
     "FactorResearchResult",
     "FactorSpec",
     "ForwardReturnPanel",
+    "build_alphalens_factor_data",
+    "build_factor_constituents",
     "combine_factor_panels",
     "compute_factor_panel",
     "compute_factor_panels",

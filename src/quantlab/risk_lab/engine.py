@@ -44,8 +44,10 @@ from quantlab.risk_lab.monte_carlo import (
     validate_returns,
 )
 from quantlab.risk_lab.regime_sim import calibrate_two_state_regimes, simulate_regime_switching
+from quantlab.risk_lab.registry import SUPPORTED_RISK_METHODS
 
 RiskMode = Literal["auto", "replay", "returns"]
+SUPPORTED_RISK_METHOD_NAMES = tuple(SUPPORTED_RISK_METHODS)
 
 
 @dataclass
@@ -153,15 +155,27 @@ def _model_from_metadata(metadata: dict, cfg: BacktestConfig) -> AllocationModel
             raise ValueError("fixed_weight replay requires saved model weights")
         return FixedWeightModel({str(k): float(v) for k, v in weights.items()})
     if name in ("inverse_volatility", "inverse_vol"):
-        return InverseVolatilityModel(lookback=lookback)
+        return InverseVolatilityModel(
+            lookback=lookback,
+            volatility_estimator=str(params.get("volatility_estimator", "standard")),
+        )
     if name == "min_variance":
         return MinVarianceModel(
             lookback=lookback,
             max_weight=float(params.get("max_weight", 0.5)),
             min_weight=float(params.get("min_weight", 0.0)),
+            covariance_method=str(params.get("covariance_method", "shrinkage")),
+            shrinkage=float(params.get("shrinkage", 0.10)),
+            ewma_lambda=float(params.get("ewma_lambda", 0.94)),
+            l2_reg=float(params.get("l2_reg", 1e-6)),
         )
     if name == "risk_parity":
-        return RiskParityModel(lookback=lookback)
+        return RiskParityModel(
+            lookback=lookback,
+            covariance_method=str(params.get("covariance_method", "shrinkage")),
+            shrinkage=float(params.get("shrinkage", 0.10)),
+            ewma_lambda=float(params.get("ewma_lambda", 0.94)),
+        )
     if name == "momentum":
         return MomentumModel(
             lookback=lookback,

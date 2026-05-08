@@ -1,0 +1,67 @@
+name: qqq_growth_core
+description: "Curated Nasdaq-100 / QQQ growth core for innovation, momentum, and tech-heavy analysis"
+symbols:
+  - AAPL
+  - MSFT
+  - NVDA
+  - AMZN
+  - META
+  - GOOGL
+  - GOOG
+  - AVGO
+  - COST
+  - NFLX
+  - ADBE
+  - AMD
+  - ORCL
+  - QCOM
+  - CSCO
+  - INTC
+  - ADP
+  - AMAT
+  - TXN
+  - PANW
+  - INTU
+  - MELI
+  - SNPS
+  - NOW
+  - LRCX
+  - KLAC
+  - ZS
+  - MU
+  - BKNG
+  - ISRG
+benchmark: QQQ
+start_date: "2010-01-01"
+source: yahoo
+asset_classes:
+  AAPL: us_equity_growth
+  MSFT: us_equity_growth
+  NVDA: us_equity_growth
+  AMZN: us_equity_growth
+  META: us_equity_growth
+  GOOGL: us_equity_growth
+  GOOG: us_equity_growth
+  AVGO: us_equity_growth
+  COST: us_equity_broad
+  NFLX: us_equity_growth
+  ADBE: us_equity_growth
+  AMD: us_equity_growth
+  ORCL: us_equity_growth
+  QCOM: us_equity_growth
+  CSCO: us_equity_broad
+  INTC: us_equity_broad
+  ADP: us_equity_broad
+  AMAT: us_equity_growth
+  TXN: us_equity_growth
+  PANW: us_equity_growth
+  INTU: us_equity_growth
+  MELI: us_equity_growth
+  SNPS: us_equity_growth
+  NOW: us_equity_growth
+  LRCX: us_equity_growth
+  KLAC: us_equity_growth
+  ZS: us_equity_growth
+  MU: us_equity_broad
+  BKNG: us_equity_growth
+  ISRG: us_equity_growth

@@ -1,7 +1,11 @@
 from __future__ import annotations
+
 import logging
+
 import numpy as np
 import polars as pl
+
+from quantlab.portfolio_lab.covariance import clean_returns, estimate_covariance
 from quantlab.portfolio_lab.models.base import AllocationModel
 
 logger = logging.getLogger(__name__)
@@ -17,10 +21,18 @@ class MinVarianceModel(AllocationModel):
         lookback: int = 120,
         max_weight: float = 0.5,
         min_weight: float = 0.0,
+        covariance_method: str = "shrinkage",
+        shrinkage: float = 0.10,
+        ewma_lambda: float = 0.94,
+        l2_reg: float = 1e-6,
     ) -> None:
         self.lookback = lookback
         self.max_weight = max_weight
         self.min_weight = min_weight
+        self.covariance_method = covariance_method
+        self.shrinkage = shrinkage
+        self.ewma_lambda = ewma_lambda
+        self.l2_reg = l2_reg
 
     @property
     def name(self) -> str:
@@ -43,26 +55,21 @@ class MinVarianceModel(AllocationModel):
         if len(r) < 2:
             return equal_weight()
 
-        r = r[np.all(np.isfinite(r), axis=1)]
+        r = clean_returns(r)
         if len(r) < 2:
             return equal_weight()
 
-        Sigma = np.atleast_2d(np.cov(r, rowvar=False)).astype(float)
-        Sigma = np.nan_to_num(Sigma, nan=0.0, posinf=0.0, neginf=0.0)
-        Sigma = (Sigma + Sigma.T) / 2.0
-        if Sigma.shape != (n, n):
-            return equal_weight()
-        try:
-            min_eig = float(np.min(np.linalg.eigvalsh(Sigma)))
-        except np.linalg.LinAlgError:
-            return equal_weight()
-        if not np.isfinite(min_eig):
-            return equal_weight()
-        if min_eig < 1e-10:
-            Sigma = Sigma + np.eye(n) * (1e-10 - min_eig)
+        sigma = estimate_covariance(
+            r,
+            method=self.covariance_method,
+            shrinkage=self.shrinkage,
+            ewma_lambda=self.ewma_lambda,
+        )
 
         w = cp.Variable(n)
-        objective = cp.Minimize(cp.quad_form(w, cp.psd_wrap(Sigma)))
+        objective = cp.Minimize(
+            cp.quad_form(w, cp.psd_wrap(sigma)) + self.l2_reg * cp.sum_squares(w)
+        )
         constraints = [
             cp.sum(w) == 1,
             w >= self.min_weight,

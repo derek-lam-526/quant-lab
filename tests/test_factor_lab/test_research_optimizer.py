@@ -6,14 +6,18 @@ import numpy as np
 import polars as pl
 import pytest
 
+from quantlab.factor_lab.alphalens_bridge import build_alphalens_factor_data
+from quantlab.factor_lab.constituents import build_factor_constituents
 from quantlab.factor_lab.models import MultiFactorModel
 from quantlab.factor_lab.optimizer import optimize_factor_weights
 from quantlab.factor_lab.preprocessing import preprocess_factor_frame
+from quantlab.factor_lab.report import generate_factor_report
 from quantlab.factor_lab.research import (
     compute_forward_returns,
     evaluate_factor,
     run_factor_research,
 )
+from quantlab.factor_lab.run_manager import save_factor_research
 from quantlab.factor_lab.schemas import FactorPanel, FactorSpec
 
 
@@ -82,6 +86,99 @@ def test_factor_evaluation_detects_predictive_scores():
     assert result.metrics["mean_rank_ic"] > 0.99
     assert result.metrics["quantile_spread_return"] > 0
     assert result.metrics["hit_rate"] == pytest.approx(1.0)
+
+
+def test_factor_evaluation_tracks_full_quantiles_turnover_and_costs():
+    ts = _timestamps(7)
+    scores = pl.DataFrame({
+        "timestamp": ts,
+        "AAA": [3.0, 1.0, 3.0, 1.0, 3.0, 1.0, 3.0],
+        "BBB": [2.0] * 7,
+        "CCC": [1.0, 3.0, 1.0, 3.0, 1.0, 3.0, 1.0],
+    })
+    forward = pl.DataFrame({
+        "timestamp": ts,
+        "AAA": [0.03, -0.01, 0.03, -0.01, 0.03, -0.01, None],
+        "BBB": [0.01] * 6 + [None],
+        "CCC": [-0.01, 0.03, -0.01, 0.03, -0.01, 0.03, None],
+    })
+    panel = FactorPanel(spec=FactorSpec(name="toy"), scores=scores)
+
+    result = evaluate_factor(panel, forward, horizon=1, quantiles=3, cost_bps=10)
+
+    assert {"q1_return", "q2_return", "q3_return", "top_turnover"}.issubset(
+        set(result.quantile_returns.columns)
+    )
+    assert result.quantile_transition.height == 9
+    assert result.metrics["turnover"] > 0
+    assert result.metrics["cost_adjusted_spread_return"] < result.metrics["quantile_spread_return"]
+
+
+def test_alphalens_bridge_builds_clean_factor_data():
+    prices = _price_matrix(80)
+    research = run_factor_research(
+        prices,
+        [FactorSpec("momentum", lookback=10)],
+        universe="synthetic",
+        horizons=[1, 5],
+        quantiles=3,
+    )
+
+    factor_data = build_alphalens_factor_data(
+        research.panels["momentum"],
+        research.forward_returns,
+        quantiles=3,
+    )
+
+    assert list(factor_data.index.names) == ["date", "asset"]
+    assert {"factor", "factor_quantile", "1D", "5D"}.issubset(factor_data.columns)
+    assert factor_data["factor_quantile"].between(1, 3).all()
+
+
+def test_factor_constituents_include_ranks_quantiles_and_forward_returns():
+    prices = _price_matrix(80)
+    research = run_factor_research(
+        prices,
+        [FactorSpec("momentum", lookback=10)],
+        universe="synthetic",
+        horizons=[1, 5],
+        quantiles=3,
+    )
+
+    constituents = build_factor_constituents(
+        research.panels["momentum"],
+        research.forward_returns,
+        quantiles=3,
+    )
+
+    assert {"timestamp", "factor", "asset", "score", "rank", "percentile", "quantile", "1D", "5D"}.issubset(
+        constituents.columns
+    )
+    latest = constituents.filter(pl.col("timestamp") == constituents["timestamp"].max())
+    assert latest.sort("rank")["rank"].to_list() == list(range(1, latest.height + 1))
+    assert latest["quantile"].min() >= 1
+    assert latest["quantile"].max() <= 3
+
+
+def test_factor_run_persists_deep_analytics_and_notebook(tmp_path):
+    prices = _price_matrix(90)
+    research = run_factor_research(
+        prices,
+        [FactorSpec("momentum", lookback=10)],
+        universe="synthetic",
+        horizons=[1, 5],
+        quantiles=3,
+        cost_bps=5,
+    )
+
+    run_path = save_factor_research(research, run_dir=tmp_path)
+    report_path = generate_factor_report(run_path)
+
+    assert report_path.exists()
+    assert (run_path / "factor_research.ipynb").exists()
+    assert list((run_path / "alphalens").glob("*_factor_data.parquet"))
+    assert list((run_path / "constituents").glob("*_constituents.parquet"))
+    assert list((run_path / "evaluations").glob("*_transition.parquet"))
 
 
 def test_optimizer_returns_non_negative_weights_that_sum_to_one():

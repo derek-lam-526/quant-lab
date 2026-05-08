@@ -1,7 +1,11 @@
 from __future__ import annotations
+
 import numpy as np
 import polars as pl
+
+from quantlab.portfolio_lab.covariance import robust_volatility
 from quantlab.portfolio_lab.models.base import AllocationModel
+
 
 class InverseVolatilityModel(AllocationModel):
     """
@@ -9,8 +13,9 @@ class InverseVolatilityModel(AllocationModel):
     Assets with lower vol get higher weights.
     """
 
-    def __init__(self, lookback: int = 60) -> None:
+    def __init__(self, lookback: int = 60, volatility_estimator: str = "standard") -> None:
         self.lookback = lookback
+        self.volatility_estimator = volatility_estimator
 
     @property
     def name(self) -> str:
@@ -24,7 +29,10 @@ class InverseVolatilityModel(AllocationModel):
             # Not enough history — fall back to equal weight
             n = len(cols)
             return {c: 1.0 / n for c in cols}
-        vols = np.std(r, axis=0, ddof=1)
+        if self.volatility_estimator == "robust":
+            vols = robust_volatility(r)
+        else:
+            vols = np.std(r, axis=0, ddof=1)
         vols = np.where((vols == 0) | np.isnan(vols), 1e-8, vols)
         inv_vol = 1.0 / vols
         weights = inv_vol / inv_vol.sum()

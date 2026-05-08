@@ -1,0 +1,83 @@
+name: qqq_growth_core_alpha
+hypothesis: qqq_growth_core assets with strong medium-term momentum, low realized
+  volatility, and positive trend should outperform over 1-3 month horizons.
+universe: qqq_growth_core
+benchmark: QQQ
+symbols: []
+data_layer: bronze
+date_range:
+  start: '2019-01-01'
+  end: '2025-12-31'
+holdout_range:
+  start: '2023-01-01'
+  end: '2025-12-31'
+factors:
+- momentum
+- trend
+- relative_strength
+- beta
+- correlation
+factor_grid:
+  momentum:
+    lookback:
+    - 63
+    - 126
+    - 252
+  trend:
+    fast:
+    - 20
+    - 50
+    slow:
+    - 100
+    - 200
+  relative_strength:
+    lookback:
+    - 63
+    - 126
+    - 252
+  beta:
+    lookback:
+    - 63
+    - 126
+    - 252
+  correlation:
+    lookback:
+    - 63
+    - 126
+    - 252
+preprocessing:
+  winsorize_pct: 0.01
+  zscore_method: standard
+horizons:
+- 21
+- 63
+- 126
+bucket_policy:
+  method: score_weighted
+  top_k: 10
+  top_quantile: 1.0
+  min_assets: 3
+  max_weight: 0.3
+  asset_class_caps: {}
+  rebalance_frequency: quarterly
+  cost_bps: 5.0
+  tie_method: symbol
+portfolio_policy: {}
+backtest:
+  capital: 100000.0
+  rebalance: quarterly
+  slippage_bps: 3.0
+  lookback: 120
+walk_forward:
+  train_window: 756
+  test_window: 252
+risk:
+  enabled: true
+  method: stationary_bootstrap
+  sims: 500
+  seed: 42
+approval_gates:
+  min_sharpe: 0.0
+  max_drawdown_pct: -50.0
+  max_turnover_pct: 500.0
+  require_holdout: true
